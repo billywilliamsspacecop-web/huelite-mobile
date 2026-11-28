@@ -219,7 +219,7 @@ export function placement(model) {
 
 /** A complete Bambu Studio project config for the A1 with `colours` as its
  *  filaments (one per slot, PLA) and `layerHeight` as the layer height. */
-export function projectSettings(model, colours, layerHeight, { fineFirstLayer = false } = {}) {
+export function projectSettings(model, colours, layerHeight, { fineFirstLayer = false, pieceGap = 0 } = {}) {
   const n = colours.length;
   const tower = TOWER_MM, brim = TOWER_BRIM_MM;
   const cfg = { from: "project", version: STUDIO_VERSION, ...A1_COMMON };
@@ -255,11 +255,17 @@ export function projectSettings(model, colours, layerHeight, { fineFirstLayer = 
                          initial_layer_line_width: "0.42", elefant_foot_compensation: "0" });
     changed.push("detect_thin_wall", "elefant_foot_compensation", "initial_layer_line_width", "min_bead_width", "wall_generator");
   }
+  if (pieceGap) {
+    // a big print's jigsaw pieces: shrink every outline by half the gap, so the
+    // tabs fit their sockets instead of being the exact same size
+    cfg.xy_contour_compensation = fmt(-pieceGap / 2);
+    changed.push("xy_contour_compensation");
+  }
   cfg.different_settings_to_system = [changed.sort().join(";"), ...Array(n).fill(""), ""];
   return JSON.stringify(cfg, null, 4);
 }
 
-export async function make3mf(model, { colours = null, layerHeight = null } = {}) {
+export async function make3mf(model, { colours = null, layerHeight = null, pieceGap = 0 } = {}) {
   const fineFirstLayer = model.parts.some((p) => p.mesh);
   const entries = [
     { name: "[Content_Types].xml", chunks: [CONTENT_TYPES] },
@@ -268,7 +274,7 @@ export async function make3mf(model, { colours = null, layerHeight = null } = {}
     { name: "Metadata/model_settings.config", chunks: [modelSettingsXml(model)] },
   ];
   if (colours) entries.push({ name: "Metadata/project_settings.config",
-                              chunks: [projectSettings(model, colours, layerHeight, { fineFirstLayer })] });
+                              chunks: [projectSettings(model, colours, layerHeight, { fineFirstLayer, pieceGap })] });
   return makeZip(entries, "model/3mf");
 }
 

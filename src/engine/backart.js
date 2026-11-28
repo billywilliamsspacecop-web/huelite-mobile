@@ -607,3 +607,45 @@ function rimCells(m, w, h, widthPx) {
   for (let i = 0; i < out.length; i++) out[i] = m[i] && dist[i] <= widthPx ? 1 : 0;
   return out;
 }
+
+// ---------------------------------------------------------------- piece labels
+/** A big print's piece name ("B3") on its back, centred, for backParts():
+ *  the same { field, fp, w, h, px, widthMm, heightMm } as renderBack. The
+ *  footprint is the whole piece, so the rest of the first layers fill round it. */
+export async function renderLabel(grid, text, { capMm = 14, sub = "", maxPixels = 1.5e6 } = {}) {
+  const { cols, rows, cell, widthMm: W, heightMm: H } = grid;
+  const inside = grid.inside || new Uint8Array(cols * rows).fill(1);
+  // pixels line up with the mesh cells, and the footprint is mirrored (seen from the back), as in renderBack
+  const want = Math.max(0.1, Math.sqrt(W * H / maxPixels));
+  const px = want < cell ? cell / Math.ceil(cell / want - 1e-9) : cell * Math.ceil(want / cell - 1e-9);
+  const w = Math.round(W / px), h = Math.round(H / px);
+  const fp = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = Math.min(rows - 1, Math.floor((y + 0.5) * px / cell));
+    for (let x = 0; x < w; x++) {
+      const mx = W - (x + 0.5) * px;
+      if (mx < 0) continue;
+      fp[y * w + x] = inside[row * cols + Math.min(cols - 1, Math.floor(mx / cell))];
+    }
+  }
+  const fontTpl = await loadBackFont();
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true });
+  const P = (mm) => mm / px;
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#fff"; ctx.lineJoin = "round"; ctx.lineWidth = P(2 * LOOK.emb);
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  ctx.font = fontTpl.replace("{px}", String(P(capMm / CAP)));
+  ctx.fillText(text, w / 2, h / 2 + P(capMm / 2));
+  ctx.strokeText(text, w / 2, h / 2 + P(capMm / 2));
+  if (sub) {
+    const s = Math.max(3.6, capMm * 0.3);
+    ctx.font = fontTpl.replace("{px}", String(P(s / CAP)));
+    ctx.fillText(sub, w / 2, h / 2 + P(capMm / 2 + 4 + s));
+    ctx.strokeText(sub, w / 2, h / 2 + P(capMm / 2 + 4 + s));
+  }
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const field = new Float32Array(w * h);
+  for (let i = 0; i < field.length; i++) field[i] = fp[i] ? d[i * 4 + 3] / 255 : 0;
+  return { field, fp, w, h, px, widthMm: W, heightMm: H, thinnest: Infinity };
+}

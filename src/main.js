@@ -1,4 +1,4 @@
-import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
+import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
          joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES,
          STAGES } from "./state.js";
 import { ASPECTS, createCropper, loadPhoto } from "./crop.js";
@@ -21,6 +21,7 @@ import { actionSheet, attachRail, colourSheet, folderSheet, slider } from "./ui.
 import { hexToRgb, toHex } from "./colour.js";
 import { amsIcon, amsName, paintSpool, slotBadge, spool } from "./spool.js";
 import { createShelf } from "./shelf.js";
+import * as tiles from "./engine/tiles.js";
 import { celebrate, checkUpdated, showUpdateReady } from "./celebrate.js";
 import { APP_VERSION, CLAUDE_NOTES, VERSIONS } from "./devinfo.js";
 
@@ -37,6 +38,16 @@ let exportOpts = { detail: "fine", formats: { "3mf": true, stl: false } };   // 
 const BED_MM = bambu3mf.BUILD_VOLUME_MM;   // the Bambu Lab A1 plate: 256 x 256 x 256 mm
 // the most a print can be and still fit with its 5 mm brim, 3 mm from each edge
 const PRINT_MAX_MM = BED_MM - 2 * (5 + 3);
+const TILE_PX_MM = 0.4;       // a big print's pixel: each 200 mm piece is about as detailed as a normal print
+/** Big prints (The Mural, or a custom size made from it) are cut into pieces. */
+const isTiled = (p = app.project?.prep) => !!p && (p.tiled === true || p.preset === "mural");
+/** The prepped image's long edge in pixels: 800, or for a big print enough for TILE_PX_MM. */
+function outputPx(p = app.project.prep, crop = p.crop) {
+  if (!isTiled(p)) return MOBILE_OUTPUT_PX;
+  const [, , w, hgt] = crop || [0, 0, 1, 1];
+  const longMm = p.physical_width_mm * Math.max(1, hgt / Math.max(1, w));
+  return Math.max(MOBILE_OUTPUT_PX, Math.min(3000, Math.ceil(longMm / TILE_PX_MM)));
+}
 let lastFiles = [];           // [{ name, url }] from the last export
 let prepView = "crop";        // crop | result
 let preSuggest = null;        // adjustments before the last "suggest", for undo
@@ -688,7 +699,11 @@ function render() {
   const action = h("div", { class: "action" });
   ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport })[app.stage](screen, action);
   const folded = !home && app.stage !== "prep";
-  if (folded) action.prepend(stagePopButton());
+  if (folded) {
+    // beside the first button (Export has its save line above the buttons)
+    const first = action.querySelector(":scope > .btn");
+    if (first) action.insertBefore(stagePopButton(), first); else action.prepend(stagePopButton());
+  }
   document.querySelector(".stage-stack")?.remove();
   const dock = h("div", { class: "dock" }, action.childElementCount ? action : null,
     home ? (menuPage === "main" ? menuFoot() : null) : folded ? null : renderStepper());
@@ -843,18 +858,25 @@ function renderPrep(screen, action) {
   /** The widest print of this crop that still fits the A1 plate (256 mm each way). */
   const fitToBed = (mm) => {
     const [, , w, hgt] = p.crop || cropper?.getCrop() || [0, 0, 1, 1];
-    return Math.max(20, Math.min(mm, Math.floor(PRINT_MAX_MM / Math.max(1, hgt / w))));
+    const most = isTiled(p) ? TILED_MAX_MM : PRINT_MAX_MM;
+    return Math.max(20, Math.min(mm, Math.floor(most / Math.max(1, hgt / w))));
   };
   const updateReadout = (crop) => {
     const [, , w, hgt] = crop;
-    const k = Math.min(1, MOBILE_OUTPUT_PX / Math.max(w, hgt));
+    const k = Math.min(1, outputPx(p, crop) / Math.max(w, hgt));
     const mmH = p.physical_width_mm * (hgt / w);
     const over = p.physical_width_mm > PRINT_MAX_MM + 0.5 || mmH > PRINT_MAX_MM + 0.5;
-    readout.replaceChildren(kv([
+    const rows = [
       ["crop", `${w} × ${hgt} px`],
       ["solve", `${Math.round(w * k)} × ${Math.round(hgt * k)} px`],
-      ["print", `${p.physical_width_mm.toFixed(0)} × ${mmH.toFixed(0)} mm${over ? `  ⚠ over ${PRINT_MAX_MM} mm: won't fit the A1 plate with its brim` : ""}`],
-    ]));
+      ["print", `${p.physical_width_mm.toFixed(0)} × ${mmH.toFixed(0)} mm${over && !isTiled(p) ? `  ⚠ over ${PRINT_MAX_MM} mm: won't fit the A1 plate with its brim` : ""}`],
+    ];
+    if (isTiled(p)) {
+      const g = tiles.planGrid(p.physical_width_mm, mmH);
+      const pc = tiles.pieceMm(p.physical_width_mm, mmH, g);
+      rows.push(["pieces", `${g.cols} × ${g.rows} = ${g.cols * g.rows}, each up to ${pc.w.toFixed(0)} × ${pc.h.toFixed(0)} mm with tabs`]);
+    }
+    readout.replaceChildren(kv(rows));
   };
 
   // live shape preview, painted over the crop box by the cropper
@@ -884,7 +906,7 @@ function renderPrep(screen, action) {
     // resolution, and this preview is smaller than that. Scale both to the
     // preview, or it would show a smoother picture than Prep commits.
     const adj = { ...imaging.DEFAULT_ADJUSTMENTS, ...p.adjustments };
-    const outW = Math.round(crop[2] * Math.min(1, MOBILE_OUTPUT_PX / Math.max(crop[2], crop[3])));
+    const outW = Math.round(crop[2] * Math.min(1, outputPx(p, crop) / Math.max(crop[2], crop[3])));
     const shrink = id.width / Math.max(1, outW);
     if (adj.pixelize > 0) {
       const blockPreview = (1 + adj.pixelize * 23) * shrink;
@@ -949,11 +971,18 @@ function renderPrep(screen, action) {
   // ---- size: Print-Brick's three presets fix the crop's shape and the print's width
   const presetRow = () => chipGroup([
     ...SIZE_PRESETS.map((x) => ({ key: x.key, label: h("span", { class: "two-line" }, h("b", {}, x.label.replace(/^The /, "")),
-      h("span", {}, `${x.w} × ${x.h} mm`)), tip: `${x.label}: ${x.w} × ${x.h} mm` })),
+      h("span", {}, x.tiled ? "big · pieces" : `${x.w} × ${x.h} mm`)), tip: `${x.label}: ${x.w} × ${x.h} mm` })),
     { key: "custom", label: h("span", { class: "two-line" }, h("b", {}, "custom"), h("span", {}, "any size")) },
   ], p.preset, (key) => {
     setPreset(key);
     const pre = SIZE_PRESETS.find((x) => x.key === key);
+    if (pre) p.tiled = !!pre.tiled;
+    if (pre?.tiled) {
+      // big thin pieces warp: start them thicker (Solve › thickness can change it)
+      const t = app.project.solve.thickness = app.project.solve.thickness || {};
+      t.min_mm = Math.max(t.min_mm || 0, 2.5);
+      t.total_mm = Math.max(t.total_mm || 0, 4.5);
+    }
     if (pre) {
       p.physical_width_mm = pre.w;
       if (widthField) widthField.querySelector("input").value = String(pre.w);
@@ -1162,7 +1191,7 @@ function renderPrep(screen, action) {
         h("button", { class: "btn grow", onclick: () => cropper?.reset() }, "reset")),
       h("div", { class: "gap-top" }, aspectRow),
       readout,
-      widthField = numField("print width (mm)", p.physical_width_mm, { step: "1", min: 20, max: PRINT_MAX_MM,
+      widthField = numField("print width (mm)", p.physical_width_mm, { step: "1", min: 20, max: TILED_MAX_MM,
         onchange: (v) => { v = fitToBed(v); widthField.querySelector("input").value = String(v); p.physical_width_mm = v; setPreset("custom"); updateReadout(p.crop); invalidate(); cropper?.refreshOverlay(); } }),
 
       head("corners"),
@@ -1795,7 +1824,7 @@ async function commitPrep(to = "solve") {
   if (!cropper) return;
   const p = app.project.prep;
   await busy("prepping…", async () => {
-    const out = cropper.output(MOBILE_OUTPUT_PX);  // keeps transparency if the source had it
+    const out = cropper.output(outputPx(p, cropper.getCrop()));  // keeps transparency if the source had it
     const w = out.width, hh = out.height;
     const ctx = out.getContext("2d", { willReadFrequently: true });
     const data = ctx.getImageData(0, 0, w, hh);
@@ -2838,6 +2867,7 @@ const backArtName = (back) => back.pattern === "design" ? (lineart.designById(ba
 /** What to tell the user about a rendered back (Back and Export share it). */
 function backNotes(back, plan, art) {
   const notes = [];
+  if (isTiled()) notes.push("big print: for now each piece gets its name (A1, B3…) on its back instead of this art, so you know where it goes.");
   if (!back.enabled) notes.push("back art is off: the plate side prints plain.");
   else if (!plan.usable) notes.push("needs a second filament: add one in Solve.");
   else {
@@ -2858,6 +2888,7 @@ function renderExport(screen, action) {
   }
   const { s, lh, baseLayers, mm } = solveSettings();
   const { w, h: hh, lut } = app.solved;
+  const tiled = isTiled();
   const heights = previewHeights();      // with the art border's band, when there is one
   const mask = app.prepped.mask;
   const ex = app.project.export;
@@ -2883,6 +2914,7 @@ function renderExport(screen, action) {
 
   // problems that ruin a print or a phone: shown big, under the preview
   const restat = () => {
+    if (tiled) { warn.hidden = true; return; }    // a big print is checked piece by piece when it exports
     const model = mesh.buildModel(modelArgs());
     const { widthMm, heightMm } = mesh.modelGrid(modelArgs());
     const warns = [];
@@ -3006,6 +3038,7 @@ function renderExport(screen, action) {
       name,
       head("back of the print"),
       backCard,
+      tiled ? [head("pieces"), piecesPanel()] : null,
       head("mesh detail"),
       chipGroup([{ key: "draft", label: "draft" }, { key: "standard", label: "standard" }, { key: "fine", label: "fine" }],
         exportOpts.detail, (k) => { exportOpts.detail = k; restat(); }),
@@ -3052,7 +3085,111 @@ function renderExport(screen, action) {
   );
   requestAnimationFrame(() => { restat(); reinfo(); showFiles(); redrawBack(0); });
 
+  /** A big print's layout: the grid (auto or rows x columns), a map, sizes. */
+  function piecesPanel() {
+    const t = ex.tiles = withDefaults(ex.tiles, { rows: 0, cols: 0 });
+    const box = h("div", { class: "pieces" });
+    const paint = () => {
+      const cell = mm / w, Hmm = hh * cell;
+      const g = tiles.planGrid(mm, Hmm, { rows: t.rows, cols: t.cols });
+      const pc = tiles.pieceMm(mm, Hmm, g);
+      const map = tiles.layoutCanvas({ ...tiles.ownerMap(w, hh, cell, g), w, h: hh, rows: g.rows, cols: g.cols, mask });
+      map.className = "pieces-map";
+      const tooBig = pc.w > tiles.PIECE_MAX.w + 0.5 || pc.h > tiles.PIECE_MAX.h + 0.5;
+      box.replaceChildren(
+        map,
+        kv([["pieces", `${g.cols} across × ${g.rows} down = ${g.cols * g.rows}`],
+            ["each", `up to ${pc.w.toFixed(0)} × ${pc.h.toFixed(0)} mm with its tabs`],
+            ["joins", "jigsaw tabs, 0.2 mm fit gap (set in the 3MF)"]]),
+        tooBig ? h("div", { class: "warn-box" }, h("p", {}, `⚠ pieces this size won't fit the plate with its prime tower: use more ${pc.w > tiles.PIECE_MAX.w ? "columns" : "rows"}.`)) : "");
+    };
+    const field = (label, key) => numField(label, t[key] || 0, { step: "1", min: 0, max: 20,
+      onchange: (v) => { t[key] = Math.round(v); paint(); } });
+    paint();
+    return [box,
+      h("div", { class: "row gap-top" }, field("columns (0 = auto)", "cols"), field("rows (0 = auto)", "rows")),
+      h("p", { class: "meta hint" }, "exports one .zip: a ready-to-print 3MF per piece, named by row and column (A1 is top left), " +
+        "plus a layout map. each piece's name is printed on its back.")];
+  }
+
+  /** A big print: every piece its own 3MF, in one zip with the layout map. */
+  async function exportPieces() {
+    const stem = (app.project.name || "huelite").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "huelite";
+    const t = ex.tiles = withDefaults(ex.tiles, { rows: 0, cols: 0 });
+    const { heights: hts } = app.solved;
+    const cell = mm / w;
+    const g = tiles.planGrid(mm, hh * cell, { rows: t.rows, cols: t.cols });
+    const plan = backPlan(back);
+    const labels = plan.usable;
+    const brand = brandPlan();
+    const colours = s.filaments.map((f) => f.hex);
+    const file = await busy(`building ${g.rows * g.cols} pieces…`, async () => {
+      const { own } = tiles.ownerMap(w, hh, cell, g);
+      const entries = [], leaks = [];
+      for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) {
+        const nm = tiles.pieceName(r, c);
+        const label = document.querySelector(".veil .loader-label");
+        if (label) label.firstChild.textContent = `building piece ${nm} (${r * g.cols + c + 1} of ${g.rows * g.cols})`;
+        await nextFrame();
+        const pc = tiles.cutPiece(r * g.cols + c, { own, w, h: hh, heights: hts, mask });
+        if (!pc) continue;
+        const args = { heights: pc.heights, w: pc.w, h: pc.h, mask: pc.mask, physicalW: pc.w * cell, detail: exportOpts.detail };
+        const model = mesh.buildModel({ ...args, layerH: lh, baseLayers, filaments: s.filaments,
+          name: `${app.project.name} ${nm}`, bottomMm: labels ? plan.depthMm : 0 });
+        if (!model.parts.length) continue;
+        const grid = mesh.modelGrid(args);
+        if (labels) {
+          const art = await backart.renderLabel(grid, nm, { capMm: 14, sub: "↑ top" });
+          for (const part of backart.backParts(art, { depthMm: plan.depthMm, slot: plan.slot, baseSlot: s.filaments[0].slot })) {
+            mesh.addMeshPart(model, part);
+          }
+        }
+        if (brand?.ok && r === g.rows - 1 && c === Math.floor((g.cols - 1) / 2)) {
+          const art = await backart.renderBrandTop(grid, { rimMm: brand.rimMm });
+          if (art.fits) for (const part of backart.ringParts(art, { z0: brand.z0, z1: brand.z1, slot: brand.slot })) {
+            part.name = "Front branding"; mesh.addMeshPart(model, part);
+          }
+        }
+        for (const p of model.parts) if (p.mesh) { const k = mesh.openEdges(p.mesh); if (k) leaks.push(`${nm} ${p.name}: ${k}`); }
+        if (!bambu3mf.placement(model).towerFits) leaks.push(`${nm}: no room for the prime tower`);
+        const blob = await bambu3mf.make3mf(model, { colours, layerHeight: lh, pieceGap: 0.2 });
+        entries.push({ name: `${stem}-${nm}.3mf`, chunks: [new Uint8Array(await blob.arrayBuffer())] });
+      }
+      const map = tiles.layoutCanvas({ own, w, h: hh, rows: g.rows, cols: g.cols, mask, maxPx: 1200 });
+      const png = await new Promise((res) => map.toBlob(res, "image/png"));
+      entries.push({ name: `${stem}-layout.png`, chunks: [new Uint8Array(await png.arrayBuffer())] });
+      entries.push({ name: `${stem}-README.txt`, chunks: [[
+        `${app.project.name}: ${mm.toFixed(0)} × ${(hh * cell).toFixed(0)} mm in ${g.cols} × ${g.rows} = ${g.rows * g.cols} pieces.`,
+        "",
+        "Each .3mf is one piece, ready for the A1. Rows are letters from the top (A, B, ...),",
+        "columns numbers from the left (1, 2, ...): A1 is the top-left piece. layout.png shows them all.",
+        labels ? `Each piece's name is printed on its back (slot ${plan.slot}), with an arrow to the top edge.` : "",
+        "",
+        "The pieces join with jigsaw tabs. Each 3MF shrinks the outlines by 0.1 mm (X-Y contour",
+        "compensation), for a 0.2 mm fit gap. If they are tight, raise it in Studio; loose, lower it.",
+        "Print the same filaments in the same slots for every piece so the colours match.",
+        "",
+        "Slots:",
+        ...s.filaments.map((f) => `  slot ${f.slot} (${amsName(f.slot)})  ${f.hex}`),
+      ].join("\n")] });
+      if (leaks.length) console.warn("open edges", leaks);
+      return new File([await makeZip(entries)], `${stem}-pieces.zip`, { type: "application/zip" });
+    }, { quiet: true }).catch((err) => { toast(`Export failed: ${err.message}`, 3000); return null; });
+    if (!file) return;
+    lastFiles.forEach((f) => URL.revokeObjectURL(f.url));
+    lastFiles = [{ name: file.name, url: URL.createObjectURL(file) }];
+    ex.last_export = { time: new Date().toISOString().slice(0, 19), detail: exportOpts.detail, plate: "A1",
+                       name: app.project.name, files: [file.name], pieces: { rows: g.rows, cols: g.cols } };
+    setStatus("export", COMPLETE);
+    await persistNow();
+    refreshStepper();
+    showFiles();
+    sfx.play("success");
+    await deliver([file]);
+  }
+
   async function commitExport() {
+    if (tiled) return exportPieces();
     const formats = Object.keys(exportOpts.formats).filter((k) => exportOpts.formats[k]);
     if (!formats.length) return toast("Choose 3MF, STL, or both");
     const stem = (app.project.name || "huelite").replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "huelite";

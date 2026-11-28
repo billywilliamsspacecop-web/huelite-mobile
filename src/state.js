@@ -69,7 +69,10 @@ export const SIZE_PRESETS = [
   { key: "brick", label: "The Brick", w: 75, h: 115 },
   { key: "block", label: "The Block", w: 150, h: 150 },
   { key: "signature", label: "The Signature", w: 200, h: 200 },
+  // bigger than the plate: printed in jigsaw pieces (engine/tiles.js)
+  { key: "mural", label: "The Mural", w: 1000, h: 1000, tiled: true },
 ];
+export const TILED_MAX_MM = 2000;
 
 export function defaultData(name) {
   return {
@@ -183,6 +186,7 @@ export function sanitizeProject(raw) {
     physical_width_mm: num(p.physical_width_mm, bp.physical_width_mm, 5, 2000),
     // older projects keep their square corners and free size
     preset: pick(p.preset, ["custom", ...SIZE_PRESETS.map((x) => x.key)], "custom"),
+    tiled: p.tiled === true || p.preset === "mural",
     corner_radius_mm: +num(p.corner_radius_mm, 0, 0, 20).toFixed(1),
     adjustments: Object.fromEntries(Object.entries(bp.adjustments).map(([k, v]) => [k, num(adj[k], v, -1, k === "decimate" ? 256 : 1)])),
     focal_regions: Array.isArray(p.focal_regions) ? p.focal_regions : [],

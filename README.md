@@ -249,6 +249,24 @@ artwork; colours come in through CSS variables).
   raised 0.4 mm on the rim's bottom edge in the most contrasting filament ("Front branding" part in Studio).
   It needs a raised rim at least 5 mm wide, and gives way to the art border.
 
+## Big prints in pieces (The Mural)
+
+Prep › size › **Mural** makes a print bigger than the plate (1000 × 1000 mm to start, up to 2000 mm), cut
+into jigsaw pieces (engine/tiles.js).
+
+- **Layout:** the fewest pieces that each fit the A1 *with its prime tower*: up to about 200 mm across (the tower
+  takes the plate's right side) and 240 mm front to back, tabs included. 1000 mm = 6 × 5 = 30 pieces of about
+  191 × 224 mm. Export › pieces can override columns and rows.
+- **Joins:** one round jigsaw tab per seam segment, alternating sides so pieces lock both ways. Every pixel
+  belongs to exactly one piece; the fit gap comes from Studio's X-Y contour compensation (−0.1 mm per side =
+  0.2 mm gap), set in every piece's 3MF.
+- **Border and branding** go round the whole print only; PRINT-BRICK lands on the bottom-middle piece.
+- **Backs:** each piece's name (A1 = top left) and "↑ top" in place of the back art, for now.
+- **Detail:** big prints are prepped at 0.4 mm a pixel (up to 3000 px), so each piece is about as detailed as a
+  normal print. They start thicker (2.5 mm thinnest, 4.5 mm total) because big thin pieces warp.
+- **Export:** one .zip with a ready-to-print 3MF per piece, the layout map (PNG) and a README.
+  A 400 mm test: 6 pieces, 15 MB, every piece sealed and sliced in Studio with no warnings (B2: 70 g).
+
 ## Sliders, full screen, stage button
 
 - **Type a value:** tap any slider's number to type one, including past the slider's ends (the slider then sits at

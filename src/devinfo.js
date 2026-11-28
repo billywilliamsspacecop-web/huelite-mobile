@@ -12,6 +12,7 @@ export const VERSIONS = [
       "Rounded corners and a 7 mm full-height rim by default, against corner and edge peeling",
       "Solid prints: 4 mm total, thinnest spot at least 1 mm, on sliders (the base grows to fit)",
       "Type any slider value, even past its ends; full screen by default; stages fold into one button after Prep",
+      "The Mural: prints bigger than the plate, cut into jigsaw pieces (1000 mm = 30 pieces), one zip of 3MFs",
       "Foundations slider 10× finer: 0.001 mm steps up to 0.100",
       "Stack order: swap any two colours, flip the order, or dark → light",
       "Flatter relief: 6 layers per colour by default (was 12), with a relief slider",
