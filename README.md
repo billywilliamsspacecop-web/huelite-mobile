@@ -257,7 +257,7 @@ A fifth stage after Export (it only needs a solve; "next: …" and progress igno
 - **3D and AR:** the print as a glTF model at its real size (engine/glb.js): the outline, the relief from a coarse
   grid (fine detail is simplified, the size is exact), its flat front colours on top and its back art underneath,
   the edges in the base colour. Shown with Google's `<model-viewer>` (npm, loaded only on this stage), with
-  "view in your room": WebXR on Android Chrome (needs Google Play Services for AR) and AR Quick Look on iPhone
+  "view in AR": WebXR on Android (Samsung Internet or Chrome) (needs Google Play Services for AR) and AR Quick Look on iPhone
   (model-viewer turns the model into USDZ itself). ar-scale is fixed, so it can't be resized. "on a table" lays it
   face up; "on a wall" stands it up and places it on a wall.
 - **Measurements:** size in inches to the nearest 1/16 (feet and inches past 2 ft), cm and mm, thickness,
@@ -266,7 +266,7 @@ A fifth stage after Export (it only needs a solve; "next: …" and progress igno
   US brick, a soda can, a credit card, a dollar bill, letter paper or a door, or all of them, plus a few
   comparisons in words (src/sizeview.js). The drawings are our own simple shapes.
 
-Samsung Internet may not offer WebXR AR; Chrome on the same phone does.
+WebXR AR works in both Samsung Internet and Chrome on Android (it worked on a Fold in Samsung Internet). After one failed start, model-viewer won't offer WebXR again until the page reloads, so the Size screen offers "try AR again", which reloads back to it.
 
 ## Big prints in pieces (The Mural)
 

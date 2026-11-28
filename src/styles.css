@@ -1,3 +1,5 @@
+/* the UI font, bundled (OFL): the same letters in every browser */
+@import "@fontsource-variable/jetbrains-mono/wght.css";
 /* HueLite Mobile, matched to the desktop restyle: blueprint grid ground,
    one colour theme per stage, monospace everything, square corners,
    [ BRACKETED ] section heads with dotted leaders, corner-mark frames.
@@ -10,7 +12,8 @@
 
 :root {
   color-scheme: only dark;   /* tells the browser this page is already dark: no forced dimming */
-  --mono: ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace;
+  /* bundled, so Samsung Internet, Chrome and Safari all draw the same letters */
+  --mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Roboto, sans-serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);

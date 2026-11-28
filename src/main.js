@@ -57,7 +57,8 @@ let lassoTool = "cut";        // cut | back | only
 let solveShaded = false;      // relief lighting on the top-down print (off = flat, exact colours)
 let exportView = "top";
 let splitPieces = false;
-let arBusy = false;            // AR starting or on: full screen keeps out of its way       // export: a big print's pieces pulled apart in the previews       // top | angle | back, when the preview pane is too small for all
+let arBusy = false;
+let arTriedOnce = false;       // an AR start failed on this page: model-viewer won't offer it again until a reload            // AR starting or on: full screen keeps out of its way       // export: a big print's pieces pulled apart in the previews       // top | angle | back, when the preview pane is too small for all
 let rail = null;              // scroll rail on the controls pane
 let currentSheet = null;      // open colour sheet, if any
 let enter = "rise";             // how the next render comes in: fwd | back | rise (reset after use)
@@ -2402,11 +2403,11 @@ function renderSize(screen, action) {
   // reloads, so "try again" reloads straight back to this screen
   let arDead = false;
   const arFailed = () => {
-    arBusy = false; arDead = true;
+    arBusy = false; arDead = true; arTriedOnce = true;
     arBtn.disabled = false;
     arBtn.textContent = "try AR again";
     arNote.textContent = "AR didn't start. Check the camera is allowed for this site, and that \"Google Play Services for AR\" " +
-      "is installed and up to date in the Play Store. On Android it needs Chrome, not Samsung Internet.";
+      "is installed and up to date in the Play Store, then tap \"try AR again\". Samsung Internet and Chrome both work on Android.";
   };
   const retryAR = async () => {
     await persistNow();
@@ -2440,13 +2441,33 @@ function renderSize(screen, action) {
       "camera-orbit": "0deg 55deg auto", alt: `${app.project.name}, ${Math.round(mm)} by ${Math.round(Hmm)} mm` })) mv.setAttribute(k, v);
     // our own AR button in the action row instead of model-viewer's
     mv.append(h("span", { slot: "ar-button", hidden: true }));
-    mv.addEventListener("load", () => {
+    mv.addEventListener("load", async () => {
       // once AR was offered, keep the button: a failed try can make model-viewer say no afterwards
       const can = arOffered = arOffered || !!mv.canActivateAR;
-      arBtn.disabled = !can;
-      arNote.textContent = can
-        ? `tap "view in AR", point the camera at ${arPlace === "wall" ? "a wall" : "a table or the floor"}, and it appears at its real size. it can't be scaled.`
-        : "AR isn't available in this browser. On Android, open HueLite in Chrome (it needs Google Play Services for AR); on iPhone, use Safari. The 3D view above still turns and zooms.";
+      if (can && !arDead) {
+        arBtn.disabled = false;
+        arNote.textContent = `tap "view in AR", point the camera at ${arPlace === "wall" ? "a wall" : "a table or the floor"}, and it appears at its real size. it can't be scaled.`;
+        return;
+      }
+      // model-viewer said no. Ask the browser ourselves: if it can do AR, it's
+      // model-viewer's "failed once, never again until a reload" - so offer the reload
+      const browser = /SamsungBrowser/i.test(navigator.userAgent) ? "Samsung Internet" : /CriOS|Chrome/i.test(navigator.userAgent) ? "Chrome"
+        : /Safari/i.test(navigator.userAgent) && /iPhone|iPad/i.test(navigator.userAgent) ? "Safari" : "this browser";
+      let xr = "no WebXR";
+      try { xr = navigator.xr ? ((await navigator.xr.isSessionSupported("immersive-ar")) ? "AR yes" : "AR no") : "no WebXR"; } catch { xr = "AR check failed"; }
+      if (!host.isConnected) return;
+      if (xr === "AR yes" || arTriedOnce) {
+        arDead = true;
+        arBtn.disabled = false;
+        arBtn.textContent = "try AR again";
+        arNote.textContent = `${browser} can do AR, but it needs a fresh start after the last try: tap "try AR again" (it reloads back to this screen).`;
+      } else {
+        arBtn.disabled = true;
+        arNote.textContent = `${browser} says AR isn't available here (${xr}). ` + (browser === "Chrome"
+          ? "In Chrome: tap ⋮ → Settings → Site settings, and allow Camera and Augmented reality for this site (or tap the icon left of the address → Permissions → Reset), and update \"Google Play Services for AR\" in the Play Store. Samsung Internet also works on your phone."
+          : browser === "Samsung Internet" ? "Check Samsung Internet's site permissions for camera, and that \"Google Play Services for AR\" is up to date."
+          : "On Android use Samsung Internet or Chrome; on iPhone, Safari. The 3D view above still turns and zooms.");
+      }
     });
     mv.addEventListener("error", () => { arNote.textContent = "couldn't load the 3D model."; });
     mv.addEventListener("ar-status", (e) => {
@@ -2501,7 +2522,7 @@ function renderSize(screen, action) {
       h("ul", { class: "tips" }, sizeFacts({ w: mm, h: Hmm }).map((t) => h("li", {}, t))),
       head("ar"),
       h("p", { class: "meta hint" }, "AR shows the print at its real size, with its real front and back, in your camera view. " +
-        "Android: Chrome with Google Play Services for AR. iPhone: Safari (Quick Look). The relief is drawn from a coarse grid, " +
+        "Android: Samsung Internet or Chrome, with Google Play Services for AR. iPhone: Safari (Quick Look). The relief is drawn from a coarse grid, " +
         "so fine detail is simplified; the size is exact.")));
   action.append(
     h("button", { class: "btn ghost", onclick: () => go("export") }, "back to export"),

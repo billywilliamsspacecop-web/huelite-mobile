@@ -10,6 +10,8 @@ export const VERSIONS = [
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "One bundled font (JetBrains Mono), so Samsung Internet, Chrome and iPhone show the same letters",
+      "AR: works in Samsung Internet too; a greyed-out AR button now says why, or offers \"try AR again\"",
       "AR fix: leaves full screen before starting, says why if it fails, and \"try AR again\" reloads back to Size",
       "Update screen shows only what's new since your last update",
       "05 Size: the print in AR at real size, measurements in inches, and next to an iPhone, a brick, a soda can",
