@@ -6,7 +6,7 @@ import { h } from "./dom.js";
 import { spool } from "./spool.js";
 import * as sfx from "./sfx.js";
 
-const KEY_BUILD = "huelite.lastBuild", KEY_COUNT = "huelite.updates", KEY_MSG = "huelite.lastCheer";
+const KEY_BUILD = "huelite.lastBuild", KEY_COUNT = "huelite.updates", KEY_MSG = "huelite.lastCheer", KEY_SEEN = "huelite.seenChanges";
 const read = (k, fb) => { try { return localStorage.getItem(k) ?? fb; } catch { return fb; } };
 const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } };
 
@@ -38,6 +38,21 @@ export function checkUpdated(build) {
   const n = (parseInt(read(KEY_COUNT, "0"), 10) || 0) + 1;
   write(KEY_COUNT, String(n));
   return n;
+}
+
+/** The changelog lines this phone hasn't been shown yet (newest first, as
+ *  listed), and remember them as seen. The very first run marks everything as
+ *  seen. Phones from before this existed get the newest few. Rewording a line
+ *  makes it count as new again. */
+export function unseenChanges(versions, { firstRun = false, fallback = 2 } = {}) {
+  const all = versions.flatMap((v) => v.changes);
+  let seen = null;
+  try { seen = JSON.parse(read(KEY_SEEN, "null")); } catch { seen = null; }
+  write(KEY_SEEN, JSON.stringify(all));
+  if (firstRun) return [];
+  if (!Array.isArray(seen)) return versions[0].changes.slice(0, fallback);
+  const had = new Set(seen);
+  return all.filter((c) => !had.has(c));
 }
 
 /** A different cheer from last time. */
@@ -85,7 +100,10 @@ export function celebrate(n, { version = "", name = "", changes = [] } = {}) {
       h("div", { class: "cb-count" }, `update #${n}${version ? ` · v${version}` : ""}${name ? ` · ${name}` : ""}`),
       h("h2", { class: "cb-title" }, title),
       h("p", { class: "cb-line" }, line),
-      changes.length ? h("ul", { class: "cb-new" }, changes.slice(0, 3).map((c) => h("li", {}, c))) : null,
+      h("ul", { class: "cb-new" }, changes.length
+        ? [...changes.slice(0, 4).map((c) => h("li", {}, c)),
+           changes.length > 4 ? h("li", { class: "cb-more" }, `and ${changes.length - 4} more (Dev → versions)`) : null]
+        : h("li", {}, "small fixes and polish")),
       h("button", { type: "button", class: "btn primary cb-go", onclick: () => { sfx.play("success", undefined, true); close(); } }, "let's print")));
   veil.addEventListener("pointerdown", (e) => { if (e.target === veil) close(); });
   document.body.append(veil);

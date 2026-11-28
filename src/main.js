@@ -24,7 +24,7 @@ import { createShelf } from "./shelf.js";
 import * as tiles from "./engine/tiles.js";
 import { makeGlb } from "./engine/glb.js";
 import { OBJECTS, comparisonSvg, facts as sizeFacts, feetInches, inches } from "./sizeview.js";
-import { celebrate, checkUpdated, showUpdateReady } from "./celebrate.js";
+import { celebrate, checkUpdated, showUpdateReady, unseenChanges } from "./celebrate.js";
 import { APP_VERSION, CLAUDE_NOTES, VERSIONS } from "./devinfo.js";
 
 const root = document.getElementById("app");
@@ -55,7 +55,9 @@ let prepView = "crop";        // crop | result
 let preSuggest = null;        // adjustments before the last "suggest", for undo
 let lassoTool = "cut";        // cut | back | only
 let solveShaded = false;      // relief lighting on the top-down print (off = flat, exact colours)
-let exportView = "top";       // top | angle | back, when the preview pane is too small for all
+let exportView = "top";
+let splitPieces = false;
+let arBusy = false;            // AR starting or on: full screen keeps out of its way       // export: a big print's pieces pulled apart in the previews       // top | angle | back, when the preview pane is too small for all
 let rail = null;              // scroll rail on the controls pane
 let currentSheet = null;      // open colour sheet, if any
 let enter = "rise";             // how the next render comes in: fwd | back | rise (reset after use)
@@ -1573,7 +1575,7 @@ function menuDev(screen) {
     } }, "clear shelf and album pictures"),
     h("button", { class: "btn wide gap-top", type: "button", onclick: () => menuGo("settings") }, "sound, motion and gestures ›"),
     h("button", { class: "btn wide gap-top", type: "button", onclick: () =>
-      celebrate(Math.max(1, parseInt(pref("updates", "0"), 10) || 1), { version: APP_VERSION, name: VERSIONS[0].name, changes: VERSIONS[0].changes }) },
+      celebrate(Math.max(1, parseInt(pref("updates", "0"), 10) || 1), { version: APP_VERSION, name: VERSIONS[0].name, changes: VERSIONS[0].changes.slice(0, 2) }) },
       "preview the update screen"),
 
     head("notes for Claude"),
@@ -2387,8 +2389,33 @@ function renderSize(screen, action) {
   // ---- 3D and AR
   const host = h("div", { class: "ar-host" }, loader("loading 3D", true));
   const arNote = h("p", { class: "meta ar-note" });
-  const arBtn = h("button", { class: "btn primary", type: "button", disabled: true, onclick: () => mv?.activateAR?.() }, "view in AR");
-  let mv = null, glbUrl = null, buildSeq = 0;
+  // AR takes over the screen itself: leave our full screen first, and don't
+  // grab it back (enterFull) while AR is starting or running, or Chrome's
+  // WebXR session fails without a word
+  const startAR = async () => {
+    arBusy = true;
+    if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { /* already out */ } await new Promise((r) => setTimeout(r, 250)); }
+    arNote.textContent = "starting AR… allow the camera if asked, then move the phone slowly so it can find a surface.";
+    try { await mv?.activateAR?.(); } catch (err) { console.error(err); arFailed(); }
+  };
+  // after a failed start model-viewer won't try WebXR again until the page
+  // reloads, so "try again" reloads straight back to this screen
+  let arDead = false;
+  const arFailed = () => {
+    arBusy = false; arDead = true;
+    arBtn.disabled = false;
+    arBtn.textContent = "try AR again";
+    arNote.textContent = "AR didn't start. Check the camera is allowed for this site, and that \"Google Play Services for AR\" " +
+      "is installed and up to date in the Play Store. On Android it needs Chrome, not Samsung Internet.";
+  };
+  const retryAR = async () => {
+    await persistNow();
+    try { sessionStorage.setItem("huelite.reopen", JSON.stringify({ id: app.project.id, stage: "size" })); } catch { /* private window */ }
+    location.reload();
+  };
+  const arBtn = h("button", { class: "btn primary", type: "button", disabled: true,
+    onpointerdown: () => { arBusy = true; }, onclick: () => (arDead ? retryAR() : startAR()) }, "view in AR");
+  let mv = null, glbUrl = null, buildSeq = 0, arOffered = false;
   disposers.push(() => { if (glbUrl) URL.revokeObjectURL(glbUrl); });
   const build = async () => {
     const seq = ++buildSeq;
@@ -2414,13 +2441,20 @@ function renderSize(screen, action) {
     // our own AR button in the action row instead of model-viewer's
     mv.append(h("span", { slot: "ar-button", hidden: true }));
     mv.addEventListener("load", () => {
-      const can = !!mv.canActivateAR;
+      // once AR was offered, keep the button: a failed try can make model-viewer say no afterwards
+      const can = arOffered = arOffered || !!mv.canActivateAR;
       arBtn.disabled = !can;
       arNote.textContent = can
         ? `tap "view in AR", point the camera at ${arPlace === "wall" ? "a wall" : "a table or the floor"}, and it appears at its real size. it can't be scaled.`
         : "AR isn't available in this browser. On Android, open HueLite in Chrome (it needs Google Play Services for AR); on iPhone, use Safari. The 3D view above still turns and zooms.";
     });
     mv.addEventListener("error", () => { arNote.textContent = "couldn't load the 3D model."; });
+    mv.addEventListener("ar-status", (e) => {
+      const st = e.detail?.status;
+      if (st === "session-started") arNote.textContent = "AR is on: point at " + (arPlace === "wall" ? "a wall" : "a table or the floor") + " and tap to place it.";
+      else if (st === "failed") arFailed();
+      else if (st === "not-presenting") { arBusy = false; arBtn.disabled = false; }
+    });
     host.replaceChildren(mv);
     build().catch((err) => { console.error(err); arNote.textContent = "couldn't build the 3D model."; });
   }).catch((err) => { console.error(err); host.replaceChildren(h("p", { class: "meta" }, "the 3D viewer couldn't load (offline?).")); });
@@ -3022,13 +3056,50 @@ function renderExport(screen, action) {
   const back = backSettings();
 
   // flat colours: a top-down view should show exactly what each tone is (and the art border's pattern)
-  const top = canvasOf(frontPreview(back));
+  const topImg = frontPreview(back);
+  const top = canvasOf(topImg);
   top.className = "preview-out";
   let oblique;
   const gl3 = createView3D({ fullscreen: true });   // full screen only here, at the end
+  // a big print: its pieces (the grid as set in the pieces panel), and split apart if asked
+  let tileCache = null;
+  const tileInfo = () => {
+    const t = withDefaults(ex.tiles, { rows: 0, cols: 0 });
+    const g = tiles.planGrid(mm, hh * mm / w, { rows: t.rows, cols: t.cols });
+    const key = `${g.rows}x${g.cols}`;
+    if (tileCache?.key !== key || tileCache.heights !== heights) {
+      const { own } = tiles.ownerMap(w, hh, mm / w, g);
+      const gap = tiles.splitGap(w, hh, g);
+      tileCache = { key, heights, g, own, gap, split: tiles.explodeGrid({ own, w, h: hh, rows: g.rows, cols: g.cols, heights, mask, gap }) };
+    }
+    return tileCache;
+  };
+  const isSplit = () => tiled && splitPieces;
+  const set3D = () => {
+    if (!gl3) return;
+    if (isSplit()) {
+      const { split } = tileInfo();
+      gl3.set({ heights: split.heights, w: split.w, h: split.h, mask: split.mask, lut, layerH: lh, baseMm: baseLayers * lh,
+                physicalW: mm * split.w / w, maxCols: 900 });
+    } else gl3.set({ heights, w, h: hh, mask, lut, layerH: lh, baseMm: baseLayers * lh, physicalW: mm, maxCols: 800 });
+  };
+  const paintTop = () => {
+    let img = topImg;
+    if (isSplit()) { const { own, g, gap } = tileInfo(); img = tiles.explodeImage(topImg, { own, w, h: hh, rows: g.rows, cols: g.cols, gap }); }
+    top.width = img.width; top.height = img.height;
+    top.getContext("2d").putImageData(img, 0, 0);
+  };
+  const splitBtn = tiled ? h("button", { type: "button", class: `chip split-chip${splitPieces ? " on" : ""}`, onclick: () => {
+    splitPieces = !splitPieces; refreshSplit();
+  } }, "◫ split pieces") : null;
+  const refreshSplit = () => {
+    splitBtn?.classList.toggle("on", splitPieces);
+    set3D(); paintTop(); redrawBack(0);
+  };
+  if (tiled) paintTop();
   if (gl3) {
     disposers.push(() => gl3.destroy());
-    gl3.set({ heights, w, h: hh, mask, lut, layerH: lh, baseMm: baseLayers * lh, physicalW: mm, maxCols: 800 });
+    set3D();
     oblique = gl3.el;
   } else {
     oblique = mesh.renderOblique({ heights, w, h: hh, lut, mask, baseHex: s.filaments[0].hex,
@@ -3067,6 +3138,24 @@ function renderExport(screen, action) {
     backTimer = setTimeout(async () => {
       const seq = ++backSeq;
       const plan = backPlan(back);
+      if (tiled) {
+        // a big print's back is its pieces: the seams, and each one's name where the export prints it
+        const { own, g, split } = tileInfo();
+        const base = s.filaments[0].hex;
+        const lum = [1, 3, 5].reduce((a, i, k) => a + parseInt(base.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][k], 0) / 255;
+        const src = isSplit() ? { own: split.own, w: split.w, h: split.h, mask: split.mask } : { own, w, h: hh, mask };
+        const img = tiles.piecesBack({ ...src, rows: g.rows, cols: g.cols, baseHex: base, lineHex: lum > 0.5 ? "#2a2a28" : "#a8a8a0",
+          labelHex: plan.usable ? plan.hex : null, scale: Math.max(1, Math.min(3, Math.round(900 / Math.max(src.w, src.h)))) });
+        if (seq !== backSeq || !backCanvas.isConnected) return;
+        backCanvas.width = img.width; backCanvas.height = img.height;
+        const bctx = backCanvas.getContext("2d");
+        bctx.fillStyle = "#111110"; bctx.fillRect(0, 0, img.width, img.height);
+        const tmp = canvasOf(img); bctx.drawImage(tmp, 0, 0);
+        gl3?.setBack({ image: img, widthMm: src.w * mm / w, heightMm: src.h * mm / w });
+        backNote.textContent = `${g.rows * g.cols} pieces, as they come off the plate (turned over)` +
+          (plan.usable ? `: each one's name is printed on its back in slot ${plan.slot}, with an arrow to its top edge.` : ". turn on back art to print each piece's name on its back.");
+        return;
+      }
       const grid = mesh.modelGrid(modelArgs());
       // fine enough to read the email when you zoom in (about 0.12 mm a pixel), still well under 0.1 s
       const art = await backart.renderBack(grid, { ...backArtOpts(back), maxPixels: 1_000_000, minPx: 0.12 });
@@ -3156,9 +3245,9 @@ function renderExport(screen, action) {
   screen.append(
     layout.dual
       ? pane("view", frame("top down", top), frame("~30° from the plate", oblique),
-          frame("back, turned over", backCanvas), h("div", { class: "below-view" }, stats, warn))
+          frame("back, turned over", backCanvas), h("div", { class: "below-view" }, splitBtn, stats, warn))
       : pane("view", h("div", { class: "view-bar" }, exportChips, bigButton()),
-          frame(null, top, oblique, backCanvas), h("div", { class: "below-view" }, stats, warn)),
+          frame(null, top, oblique, backCanvas), h("div", { class: "below-view" }, splitBtn, stats, warn)),
     // the things to set first; the read-outs (slots, cost, size) at the bottom
     pane("ctrl",
       head("name"),
@@ -3232,7 +3321,7 @@ function renderExport(screen, action) {
         tooBig ? h("div", { class: "warn-box" }, h("p", {}, `⚠ pieces this size won't fit the plate with its prime tower: use more ${pc.w > tiles.PIECE_MAX.w ? "columns" : "rows"}.`)) : "");
     };
     const field = (label, key) => numField(label, t[key] || 0, { step: "1", min: 0, max: 20,
-      onchange: (v) => { t[key] = Math.round(v); paint(); } });
+      onchange: (v) => { t[key] = Math.round(v); paint(); if (tiled) refreshSplit(); } });
     paint();
     return [box,
       h("div", { class: "row gap-top" }, field("columns (0 = auto)", "cols"), field("rows (0 = auto)", "rows")),
@@ -3450,13 +3539,19 @@ function applyHints() { document.documentElement.dataset.hints = pref("hints", "
 // after the phone's back gesture leaves it.
 const canFull = () => !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
 function enterFull() {
-  if (pref("fullscreen", "on") !== "on" || !canFull() || document.fullscreenElement) return;
+  if (arBusy || pref("fullscreen", "on") !== "on" || !canFull() || document.fullscreenElement) return;
   document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
 }
 document.addEventListener("pointerup", enterFull, true);
 applyHints();
 
 render();
+// back to where the page was before a reload that asked for it (AR's "try again")
+try {
+  const re = JSON.parse(sessionStorage.getItem("huelite.reopen") || "null");
+  sessionStorage.removeItem("huelite.reopen");
+  if (re?.id) openProject(re.id).then(() => { if (app.project?.id === re.id && app.solved) go(re.stage); });
+} catch { /* nothing to reopen */ }
 
 // ---------------------------------------------------------------- updates
 // Offline support keeps the app's files on the phone. When a newer build has
@@ -3467,8 +3562,11 @@ const showUpdateBar = () => showUpdateReady(() => toast("ok: it switches over th
 
 // after an update installs: a little celebration (not on the very first run)
 if (import.meta.env.PROD) {
+  let firstRun = false;
+  try { firstRun = !localStorage.getItem("huelite.lastBuild"); } catch { /* private window */ }
   const n = checkUpdated(__BUILD__);
-  if (n) setTimeout(() => celebrate(n, { version: APP_VERSION, name: VERSIONS[0].name, changes: VERSIONS[0].changes }), 350);
+  const fresh = unseenChanges(VERSIONS, { firstRun });
+  if (n) setTimeout(() => celebrate(n, { version: APP_VERSION, name: VERSIONS[0].name, changes: fresh }), 350);
 }
 
 /** The Updates tile: ask the site for a newer build. Found = the install / wait

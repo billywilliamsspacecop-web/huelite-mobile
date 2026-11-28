@@ -1,19 +1,23 @@
 // What the Dev page shows: the app's versions with what changed in each, and
 // notes Claude left for Bryce. Plain data, kept short on purpose: one entry
-// per real release, not every commit.
+// per real release, not every commit. Add new lines at the TOP of the current
+// version: the update screen shows the lines a phone hasn't seen yet.
 
 export const APP_VERSION = "0.5.0";
 
 export const VERSIONS = [
   {
-    v: "0.5", name: "Print-Brick", dates: "Nov 22 – 25, 2026", current: true,
+    v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "AR fix: leaves full screen before starting, says why if it fails, and \"try AR again\" reloads back to Size",
+      "Update screen shows only what's new since your last update",
+      "05 Size: the print in AR at real size, measurements in inches, and next to an iPhone, a brick, a soda can",
       "Size presets: The Brick 75 × 115, The Block 150 × 150, The Signature 200 × 200 mm",
       "Rounded corners and a 7 mm full-height rim by default, against corner and edge peeling",
       "Solid prints: 4 mm total, thinnest spot at least 1 mm, on sliders (the base grows to fit)",
       "Type any slider value, even past its ends; full screen by default; stages fold into one button after Prep",
       "The Mural: prints bigger than the plate, cut into jigsaw pieces (1000 mm = 30 pieces), one zip of 3MFs",
-      "05 Size: the print in AR at real size, measurements in inches, and next to an iPhone, a brick, a soda can",
       "Foundations slider 10× finer: 0.001 mm steps up to 0.100",
       "Stack order: swap any two colours, flip the order, or dark → light",
       "Flatter relief: 6 layers per colour by default (was 12), with a relief slider",
