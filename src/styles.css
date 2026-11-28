@@ -36,6 +36,7 @@ html[data-stage="solve"] { --accent: #7a9ed0; --fill: #243b60; --on-accent: #e6e
 html[data-stage="back"] { --accent: #b7a6d9; --fill: #4e4275; --on-accent: #111110; }
 /* Export: accent CREAM, fill a muted bronze. */
 html[data-stage="export"] { --accent: #dacfb4; --fill: #8a6a3e; --on-accent: #111110; }
+html[data-stage="size"] { --accent: #8fd3cc; --fill: #2b7a73; --on-accent: #111110; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; border-radius: 0; }
 [hidden] { display: none !important; }
@@ -767,7 +768,7 @@ html[data-side="1"] .art-grid { grid-template-rows: repeat(3, auto); }
 .chip, .btn { background: var(--btn); border-color: var(--btn-line); }
 .chip { min-height: 38px; padding: 7px 12px; }
 .chip.on { background: var(--fill); border-color: var(--accent); color: #fff; }
-html[data-stage="prep"] .chip.on, html[data-stage="back"] .chip.on, html[data-stage="export"] .chip.on { color: #fff; }
+html[data-stage="prep"] .chip.on, html[data-stage="back"] .chip.on, html[data-stage="export"] .chip.on, html[data-stage="size"] .chip.on { color: #fff; }
 .chip.accent { background: transparent; border: 1.5px solid var(--accent); }
 /* secondary: an outline, like Studio's "Auto-refill" / "Calibration" */
 .btn.ghost { background: transparent; border: 1.5px solid var(--muted); border-style: solid; color: var(--text); }
@@ -1008,3 +1009,17 @@ button.range-val { background: none; border: 0; padding: 2px 0 2px 8px; cursor: 
 @keyframes stack-step { from { opacity: 0; transform: translateY(14px); } }
 .pieces { display: flex; flex-direction: column; gap: 8px; }
 .pieces-map { width: 100%; max-width: 360px; align-self: center; border-radius: 6px; image-rendering: pixelated; }
+
+/* Size stage */
+/* an explicit height: model-viewer has no size of its own, and a frame's height is not always set */
+.ar-host { position: relative; width: 100%; height: clamp(220px, 40vh, 460px); display: grid; place-items: center; overflow: hidden; }
+html[data-side="1"] .ar-host { height: clamp(260px, 66vh, 680px); }
+.ar-host model-viewer { position: absolute; inset: 0; width: 100%; height: 100%; --poster-color: transparent; background: transparent; }
+.ar-note { margin: 6px 0 0; }
+.cmp-chips .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.cmp-chips .chip { white-space: nowrap; flex: none; }
+.cmp-host { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cmp-svg { width: 100%; height: auto; max-height: 340px; background: var(--well, #141413); border-radius: var(--r, 8px); padding: 10px; }
+.cmp-svg .cmp-name { fill: var(--text); font-family: var(--mono); font-weight: 700; }
+.cmp-svg .cmp-size { fill: var(--muted); font-family: var(--mono); }
+.size-go { margin-bottom: 4px; }

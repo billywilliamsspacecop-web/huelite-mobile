@@ -249,6 +249,25 @@ artwork; colours come in through CSS variables).
   raised 0.4 mm on the rim's bottom edge in the most contrasting filament ("Front branding" part in Studio).
   It needs a raised rim at least 5 mm wide, and gives way to the art border.
 
+## 05 Size: real size, AR and comparisons
+
+A fifth stage after Export (it only needs a solve; "next: …" and progress ignore it). Export has a
+"see it at real size, in AR" button, and the stage button reaches it too.
+
+- **3D and AR:** the print as a glTF model at its real size (engine/glb.js): the outline, the relief from a coarse
+  grid (fine detail is simplified, the size is exact), its flat front colours on top and its back art underneath,
+  the edges in the base colour. Shown with Google's `<model-viewer>` (npm, loaded only on this stage), with
+  "view in your room": WebXR on Android Chrome (needs Google Play Services for AR) and AR Quick Look on iPhone
+  (model-viewer turns the model into USDZ itself). ar-scale is fixed, so it can't be resized. "on a table" lays it
+  face up; "on a wall" stands it up and places it on a wall.
+- **Measurements:** size in inches to the nearest 1/16 (feet and inches past 2 ft), cm and mm, thickness,
+  area, and estimated weight in g and oz.
+- **Compared with:** a to-scale drawing of the print (its real front) beside an iPhone, the face of a standard
+  US brick, a soda can, a credit card, a dollar bill, letter paper or a door, or all of them, plus a few
+  comparisons in words (src/sizeview.js). The drawings are our own simple shapes.
+
+Samsung Internet may not offer WebXR AR; Chrome on the same phone does.
+
 ## Big prints in pieces (The Mural)
 
 Prep › size › **Mural** makes a print bigger than the plate (1000 × 1000 mm to start, up to 2000 mm), cut

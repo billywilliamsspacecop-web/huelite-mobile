@@ -2,9 +2,12 @@
 // so a project can move between the phone and the Mac later without a
 // translation layer. Fields the phone doesn't use yet are kept anyway.
 
-export const STAGES = ["prep", "solve", "back", "export"];
-export const STAGE_LABELS = { prep: "Prep", solve: "Solve", back: "Back", export: "Export" };
-export const STAGE_REQUIRES = { prep: null, solve: "prep", back: "solve", export: "back" };
+export const STAGES = ["prep", "solve", "back", "export", "size"];
+export const STAGE_LABELS = { prep: "Prep", solve: "Solve", back: "Back", export: "Export", size: "Size" };
+// Size (real size, AR and comparisons) only needs a solve; looking at it is never "work left to do"
+export const STAGE_REQUIRES = { prep: null, solve: "prep", back: "solve", export: "back", size: "solve" };
+/** The stages that make a print; "next: …" and progress ignore Size. */
+export const WORK_STAGES = STAGES.filter((s) => s !== "size");
 export const PENDING = "pending";
 export const COMPLETE = "complete";
 
@@ -82,7 +85,7 @@ export function defaultData(name) {
     created: now(),
     modified: now(),
     folder: "",
-    status: { prep: PENDING, solve: PENDING, back: PENDING, export: PENDING },
+    status: { prep: PENDING, solve: PENDING, back: PENDING, export: PENDING, size: PENDING },
     source: { filename: "", width_px: 0, height_px: 0 },
     prep: {
       crop: null, // [x, y, w, h] in source pixels (after rotate/flip)

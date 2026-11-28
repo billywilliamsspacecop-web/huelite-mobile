@@ -1,5 +1,5 @@
 import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
-         joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES,
+         joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES, WORK_STAGES,
          STAGES } from "./state.js";
 import { ASPECTS, createCropper, loadPhoto } from "./crop.js";
 import * as shape from "./engine/shape.js";
@@ -22,6 +22,8 @@ import { hexToRgb, toHex } from "./colour.js";
 import { amsIcon, amsName, paintSpool, slotBadge, spool } from "./spool.js";
 import { createShelf } from "./shelf.js";
 import * as tiles from "./engine/tiles.js";
+import { makeGlb } from "./engine/glb.js";
+import { OBJECTS, comparisonSvg, facts as sizeFacts, feetInches, inches } from "./sizeview.js";
 import { celebrate, checkUpdated, showUpdateReady } from "./celebrate.js";
 import { APP_VERSION, CLAUDE_NOTES, VERSIONS } from "./devinfo.js";
 
@@ -184,6 +186,7 @@ const STAGE_SUB = {
   solve: "filament stack and depth",
   back: "line art for the plate side",
   export: "mesh, package, and send to the printer",
+  size: "real size, in AR and next to everyday things",
 };
 
 let toastTimer;
@@ -697,7 +700,7 @@ function render() {
 
   const screen = h("main", { class: "screen" });
   const action = h("div", { class: "action" });
-  ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport })[app.stage](screen, action);
+  ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport, size: renderSize })[app.stage](screen, action);
   const folded = !home && app.stage !== "prep";
   if (folded) {
     // beside the first button (Export has its save line above the buttons)
@@ -778,7 +781,7 @@ function renderStepper(inPopup = false) {
 }
 
 /** The first stage that has changes not carried forward yet. */
-const firstPending = () => STAGES.find((s) => app.project.status[s] !== COMPLETE);
+const firstPending = () => WORK_STAGES.find((s) => app.project.status[s] !== COMPLETE);
 
 /** Jump to a stage that needs the earlier ones re-run: say what will be
  *  redone, then redo it with the settings already chosen and go there. */
@@ -1301,11 +1304,11 @@ function menuProjects(screen) {
       render();
     };
     const meta = (rec) => {
-      const next = STAGES.find((st) => rec.data.status[st] !== COMPLETE);
+      const next = WORK_STAGES.find((st) => rec.data.status[st] !== COMPLETE);
       const when = (rec.modified || "").replace("T", "  ").slice(0, 17);
       return `${when} · ${next ? `next: ${STAGE_LABELS[next].toLowerCase()}` : "complete"}`;
     };
-    const pips = (rec) => h("span", { class: "pips" }, STAGES.map((st) =>
+    const pips = (rec) => h("span", { class: "pips" }, WORK_STAGES.map((st) =>
       h("i", { class: rec.data.status[st] === COMPLETE ? "on" : "" }, STAGE_LABELS[st])));
 
     const row = (rec) => {
@@ -1427,7 +1430,7 @@ const SORTS = {
   size: { label: "size", fn: (a, b) => printSize(b.data).area - printSize(a.data).area },
   progress: { label: "progress", fn: (a, b) => stagesDone(b.data) - stagesDone(a.data) },
 };
-const stagesDone = (d) => STAGES.filter((st) => d.status[st] === COMPLETE).length;
+const stagesDone = (d) => WORK_STAGES.filter((st) => d.status[st] === COMPLETE).length;
 
 /** A project's print size in mm and its preset's name, if it uses one. */
 function printSize(d) {
@@ -1476,12 +1479,12 @@ function menuShelf(screen) {
       return;
     }
     const items = shown.map((r) => {
-      const d = r.data, size = printSize(d), next = STAGES.find((st) => d.status[st] !== COMPLETE);
+      const d = r.data, size = printSize(d), next = WORK_STAGES.find((st) => d.status[st] !== COMPLETE);
       const when = (r.modified || "").slice(0, 10);
       return {
         id: r.id, name: d.name, size: size.label,
         sub: [when, next ? `next: ${STAGE_LABELS[next].toLowerCase()}` : "complete", d.group ? folderLeaf(d.group) : null].filter(Boolean).join(" · "),
-        pips: STAGES.map((st) => [STAGE_LABELS[st], d.status[st] === COMPLETE]),
+        pips: WORK_STAGES.map((st) => [STAGE_LABELS[st], d.status[st] === COMPLETE]),
         hexes: d.solve.filaments.map((f) => f.hex),
         aspect: Math.max(0.3, Math.min(3, size.ar)).toFixed(3),
         front: async () => (await shelfFaces(r)).front || r.thumb,
@@ -1666,7 +1669,7 @@ function menuMain(screen) {
     const rec = raw[0];
     const d = sanitizeProject(rec.data);
     latest = rec;
-    const next = STAGES.find((st) => d.status[st] !== COMPLETE);
+    const next = WORK_STAGES.find((st) => d.status[st] !== COMPLETE);
     cont.querySelector(".meta").textContent = `${d.name} · ${next ? `next: ${STAGE_LABELS[next].toLowerCase()}` : "complete"}`;
     cont.hidden = false;
     projects.querySelector(".meta").textContent = `${raw.length} saved · prints and folders`;
@@ -2345,6 +2348,130 @@ async function saveSolved() {
     faceBlob(top, app.prepped.mask).then((b) => b && store.putFile(app.project.id, "face", b)).catch(() => {});
     await persistNow(await thumbBlob(top));
   }
+}
+
+// ---------------------------------------------------------------- size
+// The print at its real size: a 3D model you can put in the room with AR
+// (model-viewer: WebXR on Android Chrome, Quick Look on iPhone), its size in
+// inches and centimetres, and a to-scale drawing next to everyday things.
+let arPlace = "floor";        // floor = lying on a table | wall = hanging
+let cmpPick = "";             // which everyday thing to compare with ("" = pick by size)
+
+/** PNG bytes of a canvas (or ImageData), at most maxPx on its long edge. */
+async function pngBytes(src, maxPx = 1024) {
+  const c0 = src instanceof ImageData ? canvasOf(src) : src;
+  const k = Math.min(1, maxPx / Math.max(c0.width, c0.height));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(c0.width * k)); c.height = Math.max(1, Math.round(c0.height * k));
+  c.getContext("2d").drawImage(c0, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+function renderSize(screen, action) {
+  if (!app.solved) {
+    screen.append(h("div", { class: "todo" }, h("b", {}, "nothing solved"), "Go back to Solve and continue from there."));
+    return;
+  }
+  if (app.project.status.size !== COMPLETE) app.project.status.size = COMPLETE;
+  const { s, lh, baseLayers, mm } = solveSettings();
+  const { w, h: hh, heights } = app.solved;
+  const mask = app.prepped.mask;
+  const back = backSettings();
+  const Hmm = mm * hh / w;
+  const baseMm = mesh.snappedBaseMm(baseLayers, lh);
+  const thick = baseMm + tallestLayer() * lh;
+  const frontImg = frontPreview(back);
+  const big = Math.max(mm, Hmm) > 600;
+
+  // ---- 3D and AR
+  const host = h("div", { class: "ar-host" }, loader("loading 3D", true));
+  const arNote = h("p", { class: "meta ar-note" });
+  const arBtn = h("button", { class: "btn primary", type: "button", disabled: true, onclick: () => mv?.activateAR?.() }, "view in AR");
+  let mv = null, glbUrl = null, buildSeq = 0;
+  disposers.push(() => { if (glbUrl) URL.revokeObjectURL(glbUrl); });
+  const build = async () => {
+    const seq = ++buildSeq;
+    const plan = backPlan(back);
+    const art = await backart.renderBack(mesh.modelGrid(modelArgs()), { ...backArtOpts(back), maxPixels: 800_000, minPx: 0.15 });
+    const shown = back.enabled && plan.usable ? art : { ...art, field: new Float32Array(art.field.length) };
+    const [front, backPng] = await Promise.all([pngBytes(frontImg), pngBytes(backart.backPreview(shown, s.filaments[0].hex, plan.hex))]);
+    if (seq !== buildSeq || !host.isConnected) return;
+    const bytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
+      edgeRgb: hexToRgb(s.filaments[0].hex), upright: arPlace === "wall" });
+    if (glbUrl) URL.revokeObjectURL(glbUrl);
+    glbUrl = URL.createObjectURL(new Blob([bytes], { type: "model/gltf-binary" }));
+    mv.setAttribute("ar-placement", arPlace);
+    mv.setAttribute("camera-orbit", arPlace === "wall" ? "0deg 80deg auto" : "0deg 55deg auto");
+    mv.src = glbUrl;
+  };
+  import("@google/model-viewer").then(() => {
+    if (!host.isConnected) return;
+    mv = document.createElement("model-viewer");
+    for (const [k, v] of Object.entries({ ar: "", "ar-modes": "webxr quick-look", "ar-scale": "fixed", "camera-controls": "",
+      "touch-action": "pan-y", "shadow-intensity": "1", exposure: "1.05", "interaction-prompt": "none",
+      "camera-orbit": "0deg 55deg auto", alt: `${app.project.name}, ${Math.round(mm)} by ${Math.round(Hmm)} mm` })) mv.setAttribute(k, v);
+    // our own AR button in the action row instead of model-viewer's
+    mv.append(h("span", { slot: "ar-button", hidden: true }));
+    mv.addEventListener("load", () => {
+      const can = !!mv.canActivateAR;
+      arBtn.disabled = !can;
+      arNote.textContent = can
+        ? `tap "view in AR", point the camera at ${arPlace === "wall" ? "a wall" : "a table or the floor"}, and it appears at its real size. it can't be scaled.`
+        : "AR isn't available in this browser. On Android, open HueLite in Chrome (it needs Google Play Services for AR); on iPhone, use Safari. The 3D view above still turns and zooms.";
+    });
+    mv.addEventListener("error", () => { arNote.textContent = "couldn't load the 3D model."; });
+    host.replaceChildren(mv);
+    build().catch((err) => { console.error(err); arNote.textContent = "couldn't build the 3D model."; });
+  }).catch((err) => { console.error(err); host.replaceChildren(h("p", { class: "meta" }, "the 3D viewer couldn't load (offline?).")); });
+
+  const placeChips = chipGroup([{ key: "floor", label: "on a table" }, { key: "wall", label: "on a wall" }], arPlace,
+    (k) => { arPlace = k; if (mv) build(); });
+
+  // ---- measurements
+  const est = mesh.estimates({ heights, w, h: hh, mask, filaments: s.filaments, layerH: lh, baseLayers, physicalW: mm,
+    pricePerKg: app.project.export.price_per_kg ?? 25, bandMode: s.band_mode });
+  const fmtLen = big ? feetInches : inches;
+  const areaIn = (mm * Hmm) / (25.4 * 25.4);
+  const measure = kv([
+    ["size", `${fmtLen(mm)} × ${fmtLen(Hmm)}`],
+    ["", `${(mm / 10).toFixed(1)} × ${(Hmm / 10).toFixed(1)} cm · ${mm.toFixed(0)} × ${Hmm.toFixed(0)} mm`],
+    ["thick", `${inches(thick)} · ${thick.toFixed(1)} mm`],
+    ["area", areaIn > 288 ? `${(areaIn / 144).toFixed(1)} sq ft` : `${areaIn.toFixed(0)} sq in`],
+    ["weight", `about ${est.total_grams.toFixed(0)} g · ${(est.total_grams / 28.35).toFixed(1)} oz`],
+  ]);
+
+  // ---- compared with everyday things
+  const frontUrl = (() => { const c = canvasOf(frontImg), k = Math.min(1, 600 / Math.max(c.width, c.height)), d = document.createElement("canvas");
+    d.width = Math.round(c.width * k); d.height = Math.round(c.height * k); d.getContext("2d").drawImage(c, 0, 0, d.width, d.height); return d.toDataURL("image/png"); })();
+  const pick = cmpPick || (big ? "door" : Math.max(mm, Hmm) > 180 ? "paper" : "phone");
+  const cmpHost = h("div", { class: "cmp-host" });
+  const showCmp = (k) => {
+    const objs = k === "all" ? OBJECTS.filter((o) => (big ? o.w > 150 : o.key !== "door")) : OBJECTS.filter((o) => o.key === k);
+    cmpHost.replaceChildren(comparisonSvg({ w: mm, h: Hmm }, objs, { image: frontUrl, round: app.project.prep.corner_radius_mm || 0 }),
+      h("p", { class: "meta" }, objs.map((o) => o.note).join(" · ")));
+  };
+  const cmpChips = chipGroup([...OBJECTS.map((o) => ({ key: o.key, label: o.name })), { key: "all", label: "all" }], pick,
+    (k) => { cmpPick = k; showCmp(k); });
+  showCmp(pick);
+
+  screen.append(
+    pane("view", h("div", { class: "view-bar" }, placeChips), frame(null, host)),
+    pane("ctrl",
+      arNote,
+      head("measurements"),
+      measure,
+      head("compared with"),
+      h("div", { class: "cmp-chips" }, cmpChips),
+      cmpHost,
+      h("ul", { class: "tips" }, sizeFacts({ w: mm, h: Hmm }).map((t) => h("li", {}, t))),
+      head("ar"),
+      h("p", { class: "meta hint" }, "AR shows the print at its real size, with its real front and back, in your camera view. " +
+        "Android: Chrome with Google Play Services for AR. iPhone: Safari (Quick Look). The relief is drawn from a coarse grid, " +
+        "so fine detail is simplified; the size is exact.")));
+  action.append(
+    h("button", { class: "btn ghost", onclick: () => go("export") }, "back to export"),
+    arBtn);
 }
 
 // ---------------------------------------------------------------- back
@@ -3036,6 +3163,7 @@ function renderExport(screen, action) {
     pane("ctrl",
       head("name"),
       name,
+      h("button", { class: "btn wide size-go", type: "button", onclick: () => go("size") }, "see it at real size, in AR  ›"),
       head("back of the print"),
       backCard,
       tiled ? [head("pieces"), piecesPanel()] : null,
