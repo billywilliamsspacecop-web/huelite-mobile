@@ -10,7 +10,8 @@ export const VERSIONS = [
     changes: [
       "Size presets: The Brick 75 × 115, The Block 150 × 150, The Signature 200 × 200 mm",
       "Rounded corners and a 7 mm full-height rim by default, against corner and edge peeling",
-      "Solid prints: 4 mm total, thinnest spot at least 2 mm (the base grows to fit)",
+      "Solid prints: 4 mm total, thinnest spot at least 1 mm, on sliders (the base grows to fit)",
+      "Type any slider value, even past its ends; full screen by default; stages fold into one button after Prep",
       "Foundations slider 10× finer: 0.001 mm steps up to 0.100",
       "Stack order: swap any two colours, flip the order, or dark → light",
       "Flatter relief: 6 layers per colour by default (was 12), with a relief slider",

@@ -233,7 +233,8 @@ artwork; colours come in through CSS variables).
 - **Corners** (Prep › corners): square, rounded 3 mm (new projects) or 6 mm. Square corners are where peeling starts.
 - **Rim** (Solve › border): new projects get a 7 mm rim at 100% of the print's height, which holds the edges
   flat. The rim height slider goes down to "to its slot's band", the old behaviour (older projects keep it).
-- **Thickness** (Solve › thickness): new projects are 4 mm tall in total, and no spot is thinner than 2 mm.
+- **Thickness** (Solve › thickness): sliders for the total height (default 4 mm, slider to 6) and the
+  thinnest spot (default 1 mm, slider to 3). 0 = off.
   The base (slot 1, under everything) grows to reach both, so the front colours don't change. Clear either box
   to turn it off. Older projects keep their base.
 - **Foundations** (Solve): the slider runs 0–0.100 mm run per layer in 0.001 steps, so the 0.01–0.05 range
@@ -247,6 +248,15 @@ artwork; colours come in through CSS variables).
 - **Front branding** (Back › front branding, on for new projects): "PRINT-BRICK" and the three-bar logo,
   raised 0.4 mm on the rim's bottom edge in the most contrasting filament ("Front branding" part in Studio).
   It needs a raised rim at least 5 mm wide, and gives way to the art border.
+
+## Sliders, full screen, stage button
+
+- **Type a value:** tap any slider's number to type one, including past the slider's ends (the slider then sits at
+  its end). Foundations takes mm (0.03), thickness takes mm.
+- **Full screen** is on by default: the first tap hides the browser bar and the phone's status bar (browsers only
+  allow it from a tap). Settings › full screen turns it off. Installed to the home screen, HueLite opens full screen.
+- **Stage button:** Prep shows the four stages along the bottom. After that they fold into one small button (the
+  stage number and progress dots) beside Back and Next; tap it for the stages as a stack.
 
 ## Projects shelf
 

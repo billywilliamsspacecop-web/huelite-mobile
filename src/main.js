@@ -137,11 +137,35 @@ function numField(labelText, value, { step, min, max, fmt = (v) => String(v), on
       } }));
 }
 
-function rangeField(labelText, value, { min, max, step = 1, fmt, oninput, key = false }) {
-  const out = h("span", { class: "range-val" }, fmt(value));
+function rangeField(labelText, value, { min, max, step = 1, fmt, oninput, key = false,
+                                         typeScale = 1, typeMin = min / typeScale, typeMax = Infinity, typeUnit = "" }) {
+  // tap the value to type one: it can go past the slider's ends (typeMin..typeMax,
+  // in typed units; v = typed * typeScale), and the slider then sits at its end
+  let cur = value;
+  const out = h("button", { class: "range-val", type: "button", title: "tap to type a number" }, fmt(value));
+  const sl = slider({ min, max, step, value, fmt, onInput: (v) => { cur = v; out.textContent = fmt(v); oninput(v); } });
+  out.onclick = () => {
+    const inp = h("input", { class: "val range-type", type: "number", inputmode: "decimal", step: "any",
+      value: String(+(cur / typeScale).toFixed(4)) });
+    const done = (commit) => {
+      if (!inp.isConnected) return;
+      const t = parseFloat(inp.value);
+      inp.replaceWith(out);
+      if (!commit || !Number.isFinite(t)) return;
+      const v = Math.min(typeMax, Math.max(typeMin, t)) * typeScale;
+      cur = v;
+      sl.set(v, false);
+      out.textContent = fmt(v);
+      oninput(v);
+    };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false); });
+    inp.addEventListener("blur", () => done(true));
+    out.replaceWith(inp);
+    inp.focus(); inp.select();
+  };
   return h("div", { class: `range${key ? " key" : ""}` },
-    h("div", { class: "range-head" }, h("span", {}, labelText), out),
-    slider({ min, max, step, value, fmt, onInput: (v) => { out.textContent = fmt(v); oninput(v); } }));
+    h("div", { class: "range-head" }, h("span", {}, labelText, typeUnit ? h("small", { class: "range-unit" }, ` ${typeUnit}`) : null), out),
+    sl);
 }
 
 const STAGE_SUB = {
@@ -663,8 +687,11 @@ function render() {
   const screen = h("main", { class: "screen" });
   const action = h("div", { class: "action" });
   ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport })[app.stage](screen, action);
+  const folded = !home && app.stage !== "prep";
+  if (folded) action.prepend(stagePopButton());
+  document.querySelector(".stage-stack")?.remove();
   const dock = h("div", { class: "dock" }, action.childElementCount ? action : null,
-    home ? (menuPage === "main" ? menuFoot() : null) : renderStepper());
+    home ? (menuPage === "main" ? menuFoot() : null) : folded ? null : renderStepper());
   const body = h("div", { class: "body" }, screen);
   root.append(header, body, dock);
 
@@ -695,8 +722,33 @@ function render() {
   }
 }
 
-function renderStepper() {
-  return h("nav", { class: "stepper" }, STAGES.map((s, i) => {
+/** After Prep the stages fold into one small button in the action row; it opens
+ *  them as a stack. Prep still shows the full row, to show the way. */
+function stagePopButton() {
+  const i = STAGES.indexOf(app.stage);
+  const btn = h("button", { class: "stage-pop", type: "button", "aria-label": "stages", onclick: () => {
+    const old = document.querySelector(".stage-stack");
+    if (old) { old.remove(); btn.classList.remove("open"); return; }
+    btn.classList.add("open");
+    // Export at the top, Prep at the bottom, stacked up from the button
+    const stack = h("div", { class: "stage-stack", role: "menu" }, [...renderStepper(true).children].reverse());
+    const close = (e) => {
+      if (stack.contains(e.target) && !e.target.closest(".step")) return;
+      if (e.target.closest(".stage-pop")) return;
+      stack.remove(); btn.classList.remove("open");
+      document.removeEventListener("pointerdown", close, true);
+    };
+    setTimeout(() => document.addEventListener("pointerdown", close, true), 0);
+    stack.addEventListener("click", (e) => { if (e.target.closest(".step")) { stack.remove(); document.removeEventListener("pointerdown", close, true); } });
+    document.body.append(stack);
+  } },
+    h("b", {}, `0${i + 1}`),
+    h("span", { class: "pips" }, STAGES.map((st) => h("i", { class: app.project?.status[st] === COMPLETE ? "on" : st === app.stage ? "here" : "" }))));
+  return btn;
+}
+
+function renderStepper(inPopup = false) {
+  return h("nav", { class: `stepper${inPopup ? " in-pop" : ""}` }, STAGES.map((s, i) => {
     const done = app.project?.status[s] === COMPLETE;
     const stale = isStale(s);
     const locked = !canOpen(s) && !stale;
@@ -753,7 +805,8 @@ function warnLater(stage) {
 }
 
 function refreshStepper() {
-  root.querySelector(".stepper")?.replaceWith(renderStepper());
+  root.querySelector(".stepper:not(.in-pop)")?.replaceWith(renderStepper());
+  root.querySelector(".stage-pop")?.replaceWith(stagePopButton());
 }
 
 function go(stage) {
@@ -1627,6 +1680,18 @@ function menuSettings(screen) {
       (k) => { setPref("hints", k); applyHints(); }),
     h("p", { class: "meta" }, "the how-it-works notes under the controls on Prep, Solve and New project."),
 
+    head("full screen"),
+    h("label", { class: "check-row" },
+      h("input", { type: "checkbox", checked: pref("fullscreen", "on") === "on", disabled: !canFull(), onchange: (e) => {
+        setPref("fullscreen", e.target.checked ? "on" : "off");
+        if (!e.target.checked && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+        else enterFull();
+      } }),
+      h("span", {}, "full screen")),
+    h("p", { class: "meta" }, canFull()
+      ? "hides the browser's address bar and the phone's status bar. it comes on with your first tap."
+      : "this browser doesn't allow full screen; add HueLite to the home screen instead."),
+
     head("motion"),
     chipGroup([{ key: "full", label: "full" }, { key: "calm", label: "calm" }], on("motion", "full"),
       (k) => { setPref("motion", k); applyMotion(); }),
@@ -1644,7 +1709,7 @@ function menuSettings(screen) {
     head("reset"),
     h("button", { class: "btn wide", type: "button", onclick: () => {
       if (!confirm("Reset sound, motion, gesture and view settings? Your projects are not touched.")) return;
-      for (const k of ["sfx", "vol", "motion", "swipe", "view", "collapsed", "hints"]) { try { localStorage.removeItem(`huelite.${k}`); } catch { /* private window */ } }
+      for (const k of ["sfx", "vol", "motion", "swipe", "view", "collapsed", "hints", "fullscreen"]) { try { localStorage.removeItem(`huelite.${k}`); } catch { /* private window */ } }
       applyMotion();
       location.reload();
     } }, "reset settings")));
@@ -2104,15 +2169,11 @@ function renderSolve(screen, action) {
   let reliefTimer = 0;
 
   s.thickness = s.thickness || { total_mm: null, min_mm: null };
-  /** A thickness target: a number, or empty for off. */
-  const thickField = (label, key, suggest) => h("label", { class: "field" }, label,
-    h("input", { class: "val", type: "number", inputmode: "decimal", step: "0.5", min: "0", max: "60",
-      placeholder: `off (${suggest})`, value: s.thickness[key] ?? "", onchange: (e) => {
-        const v = parseFloat(e.target.value);
-        s.thickness[key] = Number.isFinite(v) && v > 0 ? Math.min(60, v) : null;
-        e.target.value = s.thickness[key] ?? "";
-        queue();
-      } }));
+  /** A thickness target on a slider (tenths of a mm, 0 = off); tap the value to type more. */
+  const thickField = (label, key, lo, hi) => rangeField(label, Math.round((s.thickness[key] || 0) * 10), {
+    min: 0, max: hi * 10, step: 1, typeScale: 10, typeMin: 0, typeMax: 60,
+    fmt: (v) => (v ? `${(v / 10).toFixed(1)} mm` : "off"),
+    oninput: (v) => { s.thickness[key] = v > 0 ? +(v / 10).toFixed(2) : null; queue(); } });
   const borderWidth = numField("rim width (mm)", s.border.width_mm ?? 3, { step: "0.5", min: 0.4, max: 15,
     onchange: (v) => { s.border.width_mm = v; queue(); } });
   const frameSlot = numField("frame colour (slot)", s.border.frame_slot ?? 1, { step: "1", min: 1, max: s.filaments.length,
@@ -2132,6 +2193,7 @@ function renderSolve(screen, action) {
       // 0-100 on the slider = 0.000-0.100 mm: the 0.01-0.05 that prints well is most of its travel
       rangeField("foundations", Math.min(100, Math.round((s.slope_mm_per_layer ?? 0) * 1000)), { min: 0, max: 100, key: true,
         fmt: (v) => (v ? `${(v / 1000).toFixed(3)} mm run / layer` : "off"),
+        typeScale: 1000, typeMin: 0, typeMax: 5,
         oninput: (v) => { s.slope_mm_per_layer = v / 1000; queue(); } }),
       (s.slope_mm_per_layer ?? 0) > 0.1 && h("p", { class: "meta" },
         `this project is at ${s.slope_mm_per_layer.toFixed(2)}, past the slider's 0.100 end; moving it sets a new value.`),
@@ -2173,10 +2235,10 @@ function renderSolve(screen, action) {
       readoutBeside ? null : [head("summary"), readout],
 
       head("thickness"),
-      thickField("total height (mm)", "total_mm", 4),
-      thickField("thinnest spot at least (mm)", "min_mm", 2),
-      h("p", { class: "meta hint" }, "the base under everything (slot 1) grows to reach these. it doesn't change the colours, " +
-        "but uses more filament: the print feels solid and stays flat. clear a box to turn it off."),
+      thickField("total height", "total_mm", 3, 6),
+      thickField("thinnest spot at least", "min_mm", 1, 3),
+      h("p", { class: "meta hint" }, "the base under everything (slot 1) grows to reach these. it doesn't change the colours. " +
+        "slide to 0 for off; tap a value to type one past the slider."),
 
       head("layers"),
       numField("layer height (mm)", s.layer_height_mm, { step: "0.02", min: 0.04, max: 0.3, fmt: (v) => v.toFixed(2),
@@ -3117,6 +3179,16 @@ document.addEventListener("click", (e) => {
 function applyMotion() { document.documentElement.dataset.motion = pref("motion", "full"); }
 applyMotion();
 function applyHints() { document.documentElement.dataset.hints = pref("hints", "off"); }
+
+// full screen by default (Settings can turn it off). Browsers only allow it
+// from a tap, so the first tap goes full screen, and so does the next tap
+// after the phone's back gesture leaves it.
+const canFull = () => !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
+function enterFull() {
+  if (pref("fullscreen", "on") !== "on" || !canFull() || document.fullscreenElement) return;
+  document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+document.addEventListener("pointerup", enterFull, true);
 applyHints();
 
 render();
