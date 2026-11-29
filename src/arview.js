@@ -5,6 +5,8 @@
 //   one finger drags it (up and down too) and a flick sends it gliding,
 //   two fingers pinch it nearer or further and twist it round,
 //   and the phone itself is your hand: walk into the print and it's bumped away.
+// With the phone's depth sensing, real things in front of the print (your hand)
+// hide it; with hit testing, it casts a soft shadow on the surface below.
 // Phones can't see hands in web AR, so the phone stands in for them.
 // iPhones keep model-viewer's Quick Look (Safari has no WebXR AR).
 
@@ -34,8 +36,11 @@ export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery
   document.body.append(overlay.root);
   let session;
   try {
+    // depth-sensing: things in front of the print (your hand) hide it; hit-test: find
+    // the surface under it for its shadow. Both optional: phones without them still work.
     session = await navigator.xr.requestSession("immersive-ar", {
-      optionalFeatures: ["dom-overlay"], domOverlay: { root: overlay.root } });
+      optionalFeatures: ["dom-overlay", "depth-sensing", "hit-test"], domOverlay: { root: overlay.root },
+      depthSensing: { usagePreference: ["cpu-optimized"], dataFormatPreference: ["luminance-alpha", "float32"] } });
   } catch (err) {
     overlay.root.remove();
     throw err;
@@ -51,6 +56,78 @@ export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery
   const sun = new THREE.DirectionalLight(0xffffff, 1.6);
   sun.position.set(0.4, 1, 0.6);
   scene.add(sun);
+
+  // ---- your hand in front: the phone's depth map (metres to whatever the camera sees),
+  // compared per pixel with the print's own distance; nearer real things hide it
+  const occl = {
+    uDepthTex: { value: null }, uUvT: { value: new THREE.Matrix4() },
+    uRes: { value: new THREE.Vector2(1, 1) }, uDepthOn: { value: 0 },
+  };
+  let depthBuf = null, depthTex = null;
+  const occlude = (root) => occludeWithDepth(root, occl);
+  const readDepth = (frame, view) => {
+    let info = null;
+    try { info = frame.getDepthInformation?.(view); } catch { info = null; }
+    if (!info || !info.data) { occl.uDepthOn.value = 0; return; }
+    const { width: dw, height: dh, rawValueToMeters: k } = info;
+    if (!depthBuf || depthBuf.length !== dw * dh) {
+      depthBuf = new Float32Array(dw * dh);
+      depthTex?.dispose();
+      depthTex = new THREE.DataTexture(depthBuf, dw, dh, THREE.RedFormat, THREE.FloatType);
+      depthTex.magFilter = depthTex.minFilter = THREE.NearestFilter;
+      occl.uDepthTex.value = depthTex;
+    }
+    const src = session.depthDataFormat === "float32" ? new Float32Array(info.data) : new Uint16Array(info.data);
+    for (let i = 0; i < depthBuf.length; i++) depthBuf[i] = src[i] * k;
+    depthTex.needsUpdate = true;
+    occl.uUvT.value.fromArray(info.normDepthBufferFromNormView.matrix);
+    occl.uDepthOn.value = 1;
+  };
+
+  // ---- its shadow: a soft dark patch on the real surface under it (found by a hit test
+  // straight down from the print), fainter the higher it floats
+  const shadowTex = (() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d"), gr = x.createRadialGradient(64, 64, 4, 64, 64, 62);
+    gr.addColorStop(0, "rgba(0,0,0,0.85)"); gr.addColorStop(0.55, "rgba(0,0,0,0.45)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+    x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+  })();
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0 }));
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.visible = false;
+  scene.add(shadow);
+  let hitSrc = null, hitAt = null, hitBusy = false, floorY = null, hitTried = 0;
+  const box = new THREE.Box3(), bsz = new THREE.Vector3();
+  const aimHit = (t) => {
+    // a fresh downward ray when the print has moved; at most twice a second
+    if (hitBusy || !session.requestHitTestSource || t - hitTried < 500) return;
+    if (hitAt && hitAt.distanceTo(holder.position) < 0.04) return;
+    hitTried = t; hitBusy = true;
+    const p = holder.position.clone();
+    session.requestHitTestSource({ space: renderer.xr.getReferenceSpace(),
+      offsetRay: new XRRay(new DOMPointReadOnly(p.x, p.y, p.z, 1), new DOMPointReadOnly(0, -1, 0, 0)) })
+      .then((src) => { hitSrc?.cancel?.(); hitSrc = src; hitAt = p; })
+      .catch(() => {}).finally(() => { hitBusy = false; });
+  };
+  const placeShadow = (frame, dt) => {
+    if (hitSrc) {
+      const res = frame.getHitTestResults(hitSrc);
+      const pose = res[0]?.getPose(renderer.xr.getReferenceSpace());
+      if (pose) { const y = pose.transform.position.y; floorY = floorY == null ? y : floorY + (y - floorY) * Math.min(1, dt * 6); }
+    }
+    if (floorY == null || !showing) { shadow.visible = false; return; }
+    box.setFromObject(tilt); box.getSize(bsz);
+    const gap = box.min.y - floorY;
+    if (gap < -0.02) { shadow.visible = false; return; }      // it's sunk into the floor: no shadow
+    shadow.visible = true;
+    shadow.position.set((box.min.x + box.max.x) / 2, floorY + 0.002, (box.min.z + box.max.z) / 2);
+    const spread = 1 + Math.min(1.5, gap * 1.2);              // higher: a softer, wider patch
+    shadow.scale.set(Math.max(0.05, bsz.x) * 1.15 * spread, Math.max(0.05, bsz.z + 0.04) * 1.3 * spread, 1);
+    shadow.material.opacity = 0.6 * Math.max(0.08, 1 - gap / 1.6);
+  };
 
   // holder: where it is and which way it faces; tilt: standing up or lying flat
   const holder = new THREE.Group(), tilt = new THREE.Group();
@@ -81,6 +158,7 @@ export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery
       const m = await get(at);
       if (seq !== swapSeq) return;
       if (showing) tilt.remove(showing);
+      occlude(m.obj);
       tilt.add(m.obj);
       showing = m.obj;
       sizeM = m.sizeM || sizeM;
@@ -176,7 +254,7 @@ export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery
   // no overlay (a browser without dom-overlay): a tap brings it back in front
   session.addEventListener("select", () => { if (!session.domOverlayState) bringHere(); });
 
-  renderer.setAnimationLoop((t) => {
+  renderer.setAnimationLoop((t, frame) => {
     const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
     last = t;
     readCamera();
@@ -205,17 +283,62 @@ export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery
       const goal = ANGLES[pose];
       tilt.rotation.x += (goal - tilt.rotation.x) * Math.min(1, dt * 8);
     }
+    if (frame && placed) {
+      const ref = renderer.xr.getReferenceSpace(), vp = frame.getViewerPose(ref);
+      const view = vp?.views?.[0];
+      if (view) {
+        readDepth(frame, view);
+        const v = xrCam().cameras?.[0]?.viewport;
+        if (v) occl.uRes.value.set(v.z, v.w);
+      }
+      aimHit(t);
+      placeShadow(frame, dt);
+    }
     renderer.render(scene, camera);
   });
 
   session.addEventListener("end", () => {
     renderer.setAnimationLoop(null);
+    hitSrc?.cancel?.();
+    depthTex?.dispose();
     renderer.dispose();
     overlay.root.remove();
     onEnd();
   });
   await renderer.xr.setSession(session);
   return session;
+}
+
+/** Make a model's materials hide wherever the depth map (occl.uDepthTex, metres)
+ *  says something real is nearer than the model: occl holds the shared
+ *  uniforms uDepthTex, uUvT (normalized view -> depth buffer), uRes, uDepthOn. */
+export function occludeWithDepth(root, occl) {
+  root.traverse((o) => {
+    const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    for (const m of mats) {
+      if (m.userData.occl) continue;
+      m.userData.occl = true;
+      m.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, occl);
+        sh.fragmentShader = "uniform sampler2D uDepthTex;\nuniform mat4 uUvT;\nuniform vec2 uRes;\nuniform float uDepthOn;\n" +
+          sh.fragmentShader.replace("#include <dithering_fragment>", `#include <dithering_fragment>
+  if (uDepthOn > 0.5) {
+    vec2 uv = gl_FragCoord.xy / uRes;
+    uv.y = 1.0 - uv.y;                                     // normalized view: origin top left
+    vec2 duv = (uUvT * vec4(uv, 0.0, 1.0)).xy;
+    float real = texture2D(uDepthTex, duv).r;
+    float virt = vViewPosition.z;                        // three keeps -mvPosition: the distance in front
+    if (real > 0.05 && duv.x > 0.0 && duv.x < 1.0 && duv.y > 0.0 && duv.y < 1.0) {
+      // a soft, speckled edge: the depth map is coarse
+      float occ = smoothstep(-0.015, 0.03, virt - real);
+      float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      if (occ > n) discard;
+    }
+  }`);
+      };
+      m.needsUpdate = true;
+    }
+  });
 }
 
 /** The on-screen controls over the camera view. */

@@ -260,6 +260,10 @@ The AR model (src/engine/glb.js, fed by arAssets() in main.js) follows the expor
 - 2048 px front and back pictures.
 A 200 mm print is about 10 MB.
 
+Realism, both optional (phones without them still work):
+- Hand occlusion: the session asks for WebXR depth sensing (CPU depth map). occludeWithDepth() patches the print's materials to discard pixels where the real depth is nearer than the print, with a speckled soft edge.
+- Contact shadow: a hit test straight down from the print finds the surface below. A soft radial patch is drawn there, wider and fainter the higher the print floats.
+
 AR from the projects shelf (the "AR" button, WebXR browsers only) opens a gallery: ‹ prev / next › swap prints in place. Each one is built from its saved solve when first shown, and the next is prepared in the background.
 
 Placement: on a table, floating, or on a wall. AR can only slide a model along the surface, so "floating" builds the model with an invisible 1 mm anchor at the floor and the print standing 30 cm, 1 m or 1.5 m above it. "Spin" adds a looping turntable animation, which keeps playing in AR, so the back comes round.
