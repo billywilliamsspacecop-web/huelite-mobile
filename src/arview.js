@@ -1,0 +1,226 @@
+// HueLite's own AR viewer, for phones whose browser has WebXR (Android:
+// Samsung Internet, Chrome). model-viewer's AR always starts a model a metre
+// or more away and only slides it along the floor; here the print floats
+// where you can see it, at its real size, and moves any way you like:
+//   one finger drags it (up and down too) and a flick sends it gliding,
+//   two fingers pinch it nearer or further and twist it round,
+//   and the phone itself is your hand: walk into the print and it's bumped away.
+// Phones can't see hands in web AR, so the phone stands in for them.
+// iPhones keep model-viewer's Quick Look (Safari has no WebXR AR).
+
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+/** Can this browser run an immersive AR session? */
+export async function canWebXRAR() {
+  try { return !!navigator.xr && await navigator.xr.isSessionSupported("immersive-ar"); } catch { return false; }
+}
+
+const BUMP = 0.16;         // m: how close the phone gets before the print is pushed
+const GLIDE = 1.8;         // 1/s: how fast a flicked print slows down
+const SPIN_S = 14;         // s per turn
+
+/**
+ * Start AR now (call it straight from a tap: browsers need the user's gesture).
+ * glb: the print as GLB bytes, standing up (face toward +z).
+ * Resolves when AR has started; onEnd runs when it closes.
+ */
+export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onEnd = () => {} }) {
+  const overlay = buildOverlay();
+  document.body.append(overlay.root);
+  let session;
+  try {
+    session = await navigator.xr.requestSession("immersive-ar", {
+      optionalFeatures: ["dom-overlay"], domOverlay: { root: overlay.root } });
+  } catch (err) {
+    overlay.root.remove();
+    throw err;
+  }
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio || 1));
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType("local");
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 50);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x555560, 2.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(0.4, 1, 0.6);
+  scene.add(sun);
+
+  // holder: where it is and which way it faces; tilt: standing up or lying flat
+  const holder = new THREE.Group(), tilt = new THREE.Group();
+  holder.add(tilt);
+  holder.visible = false;
+  scene.add(holder);
+  let isFlat = flat, spinning = spin, turnBy = 0;
+  tilt.rotation.x = isFlat ? -Math.PI / 2 : 0;
+  new GLTFLoader().parse(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), "", (gltf) => {
+    tilt.add(gltf.scene);
+  }, (err) => console.error("AR model", err));
+
+  const camPos = new THREE.Vector3(), camDir = new THREE.Vector3(), camQ = new THREE.Quaternion();
+  const vel = new THREE.Vector3(), tmp = new THREE.Vector3();
+  let placed = false, last = 0, fovY = 1;
+  const xrCam = () => renderer.xr.getCamera();
+  const readCamera = () => {
+    const c = xrCam();
+    c.getWorldPosition(camPos);
+    c.getWorldDirection(camDir);
+    c.getWorldQuaternion(camQ);
+    const p = c.cameras?.[0]?.projectionMatrix?.elements;
+    if (p && p[5]) fovY = 2 * Math.atan(1 / p[5]);
+  };
+  // in front of you, as close as fits it in about two thirds of the screen
+  const startDist = () => Math.min(3, Math.max(0.35, (sizeM / 0.65) / (2 * Math.tan(fovY / 2))));
+  const faceCamera = () => { holder.rotation.y = Math.atan2(camPos.x - holder.position.x, camPos.z - holder.position.z); };
+  const bringHere = () => {
+    readCamera();
+    holder.position.copy(camPos).addScaledVector(camDir, startDist());
+    vel.set(0, 0, 0);
+    faceCamera();
+  };
+
+  // ---- touch: on the overlay (dom-overlay gives the page its own touches)
+  const pts = new Map();
+  let span0 = 0, ang0 = 0, lastMove = 0;
+  const two = () => { const [a, b] = [...pts.values()]; return { span: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x) }; };
+  const surf = overlay.surface;
+  surf.addEventListener("pointerdown", (e) => {
+    try { surf.setPointerCapture(e.pointerId); } catch { /* fine */ }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) ({ span: span0, ang: ang0 } = two());
+    vel.set(0, 0, 0);
+    lastMove = performance.now();
+  });
+  surf.addEventListener("pointermove", (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p || !placed) return;
+    readCamera();
+    if (pts.size === 1) {
+      // drag in the screen's plane at the print's distance: right and up as you see them
+      const dist = tmp.copy(holder.position).sub(camPos).length();
+      const k = dist * 2 * Math.tan(fovY / 2) / innerHeight;
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camQ), up = new THREE.Vector3(0, 1, 0).applyQuaternion(camQ);
+      const move = right.multiplyScalar((e.clientX - p.x) * k).addScaledVector(up, -(e.clientY - p.y) * k);
+      holder.position.add(move);
+      const now = performance.now(), dt = Math.max(8, now - lastMove) / 1000;
+      vel.lerp(move.divideScalar(dt), 0.5);          // for the flick
+      lastMove = now;
+    }
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) {
+      const { span, ang } = two();
+      // spread to bring it nearer, pinch to push it away
+      const to = tmp.copy(holder.position).sub(camPos);
+      const len = Math.min(5, Math.max(0.12, to.length() * (span0 / Math.max(1, span))));
+      holder.position.copy(camPos).addScaledVector(to.normalize(), len);
+      holder.rotation.y -= ang - ang0;
+      span0 = span; ang0 = ang;
+    }
+  });
+  const up = (e) => {
+    pts.delete(e.pointerId);
+    if (performance.now() - lastMove > 90) vel.set(0, 0, 0);   // a held finger lifts without a flick
+    if (pts.size === 2) ({ span: span0, ang: ang0 } = two());
+  };
+  surf.addEventListener("pointerup", up);
+  surf.addEventListener("pointercancel", up);
+  // taps on our overlay aren't taps on the world
+  overlay.root.addEventListener("beforexrselect", (e) => e.preventDefault());
+
+  overlay.on("spin", () => { spinning = !spinning; return spinning; });
+  overlay.on("flip", () => { turnBy += Math.PI; });
+  overlay.on("flat", () => { isFlat = !isFlat; return isFlat; });
+  overlay.on("here", () => bringHere());
+  overlay.on("done", () => session.end().catch(() => {}));
+  overlay.set("spin", spinning);
+  overlay.set("flat", isFlat);
+
+  // no overlay (a browser without dom-overlay): a tap brings it back in front
+  session.addEventListener("select", () => { if (!session.domOverlayState) bringHere(); });
+
+  renderer.setAnimationLoop((t) => {
+    const dt = last ? Math.min(0.05, (t - last) / 1000) : 0;
+    last = t;
+    readCamera();
+    if (!placed && camPos.lengthSq() + camDir.lengthSq() > 0) {
+      bringHere();
+      placed = true;
+      holder.visible = true;
+      overlay.hint();
+    }
+    if (placed && dt) {
+      if (pts.size === 0) {
+        holder.position.addScaledVector(vel, dt);
+        vel.multiplyScalar(Math.exp(-GLIDE * dt));
+      }
+      // the phone bumps it: push it out of the phone's way, and keep some of the push
+      const off = tmp.copy(holder.position).sub(camPos);
+      const d = off.length();
+      if (d < BUMP && d > 1e-4) {
+        off.normalize();
+        holder.position.copy(camPos).addScaledVector(off, BUMP);
+        vel.addScaledVector(off, (BUMP - d) / dt * 0.6);
+        overlay.buzz();
+      }
+      if (spinning) holder.rotation.y += dt * 2 * Math.PI / SPIN_S;
+      if (turnBy) { const step = Math.sign(turnBy) * Math.min(Math.abs(turnBy), dt * Math.PI * 1.6); holder.rotation.y += step; turnBy -= step; }
+      const goal = isFlat ? -Math.PI / 2 : 0;
+      tilt.rotation.x += (goal - tilt.rotation.x) * Math.min(1, dt * 8);
+    }
+    renderer.render(scene, camera);
+  });
+
+  session.addEventListener("end", () => {
+    renderer.setAnimationLoop(null);
+    renderer.dispose();
+    overlay.root.remove();
+    onEnd();
+  });
+  await renderer.xr.setSession(session);
+  return session;
+}
+
+/** The on-screen controls over the camera view. */
+function buildOverlay() {
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const root = el("div", "xr-ui");
+  const surface = el("div", "xr-surface");
+  const hint = el("p", "xr-hint", "finding your room… move the phone a little");
+  const bar = el("div", "xr-bar");
+  const btns = {};
+  for (const [k, label] of [["spin", "↻ spin"], ["flip", "⇅ flip"], ["flat", "▭ lay flat"], ["here", "◎ bring here"], ["done", "✕ done"]]) {
+    const b = el("button", `xr-btn xr-${k}`, label);
+    b.type = "button";
+    btns[k] = b;
+    bar.append(b);
+  }
+  root.append(surface, hint, bar);
+  const handlers = {};
+  for (const [k, b] of Object.entries(btns)) {
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const r = handlers[k]?.();
+      if (typeof r === "boolean") set(k, r);
+    });
+  }
+  function set(k, on) {
+    btns[k].classList.toggle("on", !!on);
+    if (k === "flat") btns.flat.textContent = on ? "▯ stand up" : "▭ lay flat";
+  }
+  let buzzed = 0;
+  return {
+    root, surface,
+    on: (k, fn) => { handlers[k] = fn; },
+    set,
+    hint() {
+      hint.textContent = "drag to move it (up and down too) · flick it to send it gliding · pinch to push it away or bring it closer · twist to turn · walk into it to bump it";
+      setTimeout(() => hint.classList.add("fade"), 7000);
+    },
+    buzz() {
+      const now = performance.now();
+      if (now - buzzed > 400) { buzzed = now; try { navigator.vibrate?.(15); } catch { /* no vibration */ } }
+    },
+  };
+}

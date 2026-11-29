@@ -251,6 +251,8 @@ artwork; colours come in through CSS variables).
 
 ## 05 Size: real size, AR and comparisons
 
+On Android (WebXR: Samsung Internet or Chrome), AR uses HueLite's own viewer (`src/arview.js`, three.js) instead of model-viewer, whose AR starts a model 1 m+ away and only slides it on the floor. Ours places the print in front of you, sized to fill about two thirds of the view. One finger drags it in the screen's plane (up and down too) and a flick sends it gliding. Two fingers pinch it nearer or further and twist it. The phone bumps it when it comes within 16 cm. Buttons: spin, flip, lay flat / stand up, bring here, done. iPhone keeps model-viewer's Quick Look.
+
 Placement: on a table, floating, or on a wall. AR can only slide a model along the surface, so "floating" builds the model with an invisible 1 mm anchor at the floor and the print standing 30 cm, 1 m or 1.5 m above it. "Spin" adds a looping turntable animation, which keeps playing in AR, so the back comes round.
 
 A fifth stage after Export (it only needs a solve; "next: …" and progress ignore it). Export has a

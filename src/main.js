@@ -2397,6 +2397,12 @@ function renderSize(screen, action) {
   const arNote = h("p", { class: "meta ar-note" });
   const paintArNote = () => {
     if (arBtn.disabled || arDead) return;           // a "can't" or "try again" message stays
+    if (ownAR) {
+      arNote.textContent = "tap \"view in AR\": the print appears in front of you at its real size, " + (arPlace === "floor" ? "lying flat" : "standing up") +
+        ". drag to move it any way, flick it, pinch to push it away or bring it closer, twist to turn it, and walk into it to bump it. " +
+        "buttons in AR: spin, flip, lay flat, bring here.";
+      return;
+    }
     arNote.textContent = `tap "view in AR" and point the camera at ${arPlace === "wall" ? "a wall" : "the floor"}. it's at its real size (it can't be scaled). ` +
       (arPlace === "float" ? `it floats ${arLift < 1 ? "30 cm" : arLift === 1 ? "1 m" : "1.5 m"} above the spot, standing up. ` : "") +
       "drag one finger to slide it, twist two fingers to turn it" + (arSpin && arPlace !== "wall" ? ", and it turns by itself so you can see the back." : ".");
@@ -2407,6 +2413,21 @@ function renderSize(screen, action) {
   const startAR = async () => {
     arBusy = true;
     if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { /* already out */ } await new Promise((r) => setTimeout(r, 250)); }
+    if (ownAR && arBytes) {
+      // our own viewer: it floats in front of you and moves any way (arview.js)
+      arNote.textContent = "starting AR… allow the camera if asked.";
+      try {
+        const { startWebXRAR } = await import("./arview.js");
+        await startWebXRAR({ glb: arBytes, sizeM: Math.max(mm, Hmm) / 1000, flat: arPlace === "floor", spin: arSpin,
+          onEnd: () => { arBusy = false; arBtn.disabled = false; paintArNote(); onResize(); } });
+        arNote.textContent = "AR is on.";
+      } catch (err) {
+        console.error(err);
+        arBusy = false;
+        arNote.textContent = `AR didn't start (${err?.name || "error"}). Check the camera is allowed for this site and "Google Play Services for AR" is up to date, then tap "view in AR" again.`;
+      }
+      return;
+    }
     arNote.textContent = "starting AR… allow the camera if asked, then move the phone slowly so it can find a surface.";
     try { await mv?.activateAR?.(); } catch (err) { console.error(err); arFailed(); }
     // iPhone's Quick Look opens outside the page, and a start that never happens
@@ -2436,6 +2457,8 @@ function renderSize(screen, action) {
   const arBtn = h("button", { class: "btn primary", type: "button", disabled: true,
     onpointerdown: () => { arBusy = true; }, onclick: () => (arDead ? retryAR() : startAR()) }, "view in AR");
   let mv = null, glbUrl = null, buildSeq = 0, arOffered = false, textures = null;
+  let ownAR = false, arBytes = null;           // our WebXR viewer (Android) and its model: standing, no anchor, no spin
+  import("./arview.js").then((m) => m.canWebXRAR()).then((ok) => { ownAR = ok; paintLift(); if (ok && arBytes) { arBtn.disabled = false; paintArNote(); } }).catch(() => {});
   disposers.push(() => { if (glbUrl) URL.revokeObjectURL(glbUrl); });
   const build = async () => {
     const seq = ++buildSeq;
@@ -2451,6 +2474,9 @@ function renderSize(screen, action) {
     const floating = arPlace === "float", spin = arSpin && arPlace !== "wall";
     const bytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
       edgeRgb: hexToRgb(s.filaments[0].hex), upright: arPlace === "wall", liftM: floating ? arLift : 0, spinS: spin ? 14 : 0 });
+    arBytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
+      edgeRgb: hexToRgb(s.filaments[0].hex), upright: true });
+    if (ownAR) { arBtn.disabled = false; paintArNote(); }
     if (glbUrl) URL.revokeObjectURL(glbUrl);
     glbUrl = URL.createObjectURL(new Blob([bytes], { type: "model/gltf-binary" }));
     mv.setAttribute("ar-placement", arPlace === "wall" ? "wall" : "floor");
@@ -2475,7 +2501,7 @@ function renderSize(screen, action) {
     mv.append(h("span", { slot: "ar-button", hidden: true }));
     mv.addEventListener("load", async () => {
       // once AR was offered, keep the button: a failed try can make model-viewer say no afterwards
-      const can = arOffered = arOffered || !!mv.canActivateAR;
+      const can = arOffered = arOffered || !!mv.canActivateAR || ownAR;
       if (can && !arDead) {
         arBtn.disabled = false;
         paintArNote();
@@ -2518,7 +2544,7 @@ function renderSize(screen, action) {
     arSpin = !arSpin; spinChip.classList.toggle("on", arSpin); if (mv) build(); paintArNote();
   } }, "↻ spin");
   const paintLift = () => {
-    liftRow.hidden = arPlace !== "float";
+    liftRow.hidden = arPlace !== "float" || ownAR;     // our own AR floats it in front of you anyway
     spinChip.hidden = arPlace === "wall";
     liftRow.replaceChildren(h("span", { class: "meta" }, "height"), ...[[0.3, "30 cm"], [1, "1 m"], [1.5, "1.5 m"]].map(([v, label]) =>
       h("button", { type: "button", class: `chip${arLift === v ? " on" : ""}`, onclick: () => { arLift = v; paintLift(); if (mv) build(); } }, label)));

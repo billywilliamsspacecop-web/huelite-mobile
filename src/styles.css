@@ -1033,3 +1033,17 @@ html[data-side="1"] .ar-host { height: clamp(260px, 66vh, 680px); }
 .view-bar.ar-opts { justify-content: flex-start; flex-wrap: wrap; }
 .view-bar.ar-opts .chips { flex: none; align-items: center; }
 .ar-lift .meta { margin: 0 2px 0 6px; }
+
+/* HueLite's own AR (arview.js): controls over the camera view */
+.xr-ui { position: fixed; inset: 0; background: transparent; font-family: var(--mono); color: #f4f4ef; z-index: 50; }
+.xr-surface { position: absolute; inset: 0; touch-action: none; }
+.xr-hint { position: absolute; top: max(16px, env(safe-area-inset-top)); left: 16px; right: 16px; margin: 0; padding: 10px 12px;
+  background: rgba(17, 17, 16, .72); border: 1px solid rgba(244, 244, 239, .25); font-size: 13px; line-height: 1.45;
+  pointer-events: none; transition: opacity .8s; }
+.xr-hint.fade { opacity: 0; }
+.xr-bar { position: absolute; left: 12px; right: 12px; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap;
+  gap: 8px; justify-content: center; }
+.xr-btn { min-height: 48px; padding: 0 14px; background: rgba(17, 17, 16, .78); color: #f4f4ef; border: 1px solid rgba(244, 244, 239, .35);
+  font: 700 14px var(--mono); touch-action: manipulation; }
+.xr-btn.on { background: #2b7a73; border-color: #8fd3cc; }
+.xr-done { background: rgba(120, 30, 26, .85); }
