@@ -129,6 +129,7 @@ export function createShelf(items, on, { start = 0 } = {}) {
       h("div", { class: "shelf-actions" },
         h("button", { class: "btn primary", type: "button", onclick: () => on.open(it.id) }, "open"),
         h("button", { class: "btn", type: "button", onclick: flip }, "flip ⟲"),
+        it.ar && on.ar ? h("button", { class: "btn shelf-ar", type: "button", onclick: () => on.ar(it.id) }, "AR") : null,
         h("button", { class: "btn ghost", type: "button", "aria-label": "more", onclick: () => on.more(it.id) }, "⋯")));
     scrub.setAttribute("aria-valuenow", String(i + 1));
     scrubThumb.style.left = `${items.length > 1 ? (i / (items.length - 1)) * 100 : 50}%`;

@@ -13,7 +13,7 @@ const el = (tag, attrs = {}, ...kids) => {
 /** Everyday things, front-on, in mm (w x h). */
 export const OBJECTS = [
   { key: "phone", name: "iPhone", w: 71.6, h: 147.6, note: "a 6.1-inch iPhone" },
-  { key: "brick", name: "brick", w: 194, h: 57, note: "the face of a standard US brick (7 5/8 × 2 1/4 in)" },
+  { key: "brick", name: "brick (top)", w: 194, h: 92, note: "the top of a standard US brick (7 5/8 × 3 5/8 in), with its three holes" },
   { key: "can", name: "soda can", w: 66, h: 122, note: "a 12 oz can" },
   { key: "card", name: "credit card", w: 85.6, h: 54, note: "a bank card" },
   { key: "bill", name: "dollar bill", w: 156, h: 66.3, note: "a US bill" },
@@ -41,7 +41,7 @@ export function feetInches(mm) {
   return `${ft}′ ${inches(mm - ft * 12 * MM_PER_IN)}`;
 }
 
-/** Short comparisons: "about 1.4 iPhones tall", "covers 3 brick faces". */
+/** Short comparisons: "about 1.4 iPhones tall", "covers 3 brick tops". */
 export function facts(p) {
   const out = [];
   const nice = (v) => (v >= 10 ? v.toFixed(0) : v >= 2 ? v.toFixed(1).replace(/\.0$/, "") : v.toFixed(2).replace(/0$/, ""));
@@ -51,7 +51,7 @@ export function facts(p) {
     out.push(`${nice(p.h / can.h)} soda cans tall`);
   }
   const bricks = (p.w * p.h) / (brick.w * brick.h);
-  out.push(bricks < 1 ? `${Math.round(bricks * 100)}% of a brick's face` : `covers the faces of about ${nice(bricks)} bricks`);
+  out.push(bricks < 1 ? `${Math.round(bricks * 100)}% of a brick's top` : `covers the tops of about ${nice(bricks)} bricks`);
   if (p.w > 500 || p.h > 500) out.push(`${nice(p.h / door.h * 100)}% of a door's height`);
   return out;
 }
@@ -96,8 +96,12 @@ function drawItem(it, x, y, { image, round, stroke }) {
       el("rect", { x: x + w * 0.05, y: y + w * 0.05, width: w * 0.9, height: h - w * 0.1, rx: r(0.13), fill: "#14161c" }),
       el("rect", { x: x + w * 0.36, y: y + w * 0.09, width: w * 0.28, height: w * 0.09, rx: w * 0.045, fill: "#000" }));
     case "brick": return el("g", {},
+      // seen from above: the top face with its three cores (about 1 1/4 in across)
       el("rect", { x, y, width: w, height: h, rx: r(0.04), fill: "#a4432f", stroke: "#6e2a1d", "stroke-width": stroke }),
-      el("rect", { x: x + w * 0.03, y: y + h * 0.12, width: w * 0.94, height: h * 0.76, rx: r(0.03), fill: "#b44e37" }));
+      el("rect", { x: x + w * 0.02, y: y + h * 0.05, width: w * 0.96, height: h * 0.9, rx: r(0.03), fill: "#b44e37" }),
+      ...[0.2, 0.5, 0.8].flatMap((k) => [
+        el("circle", { cx: x + w * k, cy: y + h / 2, r: 16, fill: "#3a1610", stroke: "#6e2a1d", "stroke-width": stroke }),
+        el("circle", { cx: x + w * k + 2.5, cy: y + h / 2 + 2.5, r: 12, fill: "#1f0b07" })]));
     case "can": return el("g", {},
       el("rect", { x, y: y + h * 0.04, width: w, height: h * 0.92, rx: r(0.08), fill: "#c8ccd0", stroke: "#7f858b", "stroke-width": stroke }),
       el("rect", { x, y: y + h * 0.2, width: w, height: h * 0.6, fill: "#c0392b" }),

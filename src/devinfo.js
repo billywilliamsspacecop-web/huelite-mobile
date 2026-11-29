@@ -10,6 +10,9 @@ export const VERSIONS = [
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "AR in high detail: the real export shape (0.4 mm), relief lighting, filament layers on the edges, raised branding",
+      "AR from the projects shelf: ‹ prev / next › walks through your prints in the room; 45° angle in AR",
+      "Brick comparison shows a brick's top, holes and all",
       "HueLite's own AR on Android: starts right in front of you, drag any way, flick, pinch nearer/further, twist, bump it with the phone",
       "AR fix: the screen no longer rebuilds while AR starts (that ended the session with a flash)",
       "AR: \"floating\" (30 cm, 1 m or 1.5 m up, standing) and \"spin\" so the back comes round",

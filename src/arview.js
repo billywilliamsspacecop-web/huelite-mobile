@@ -22,11 +22,15 @@ const SPIN_S = 14;         // s per turn
 
 /**
  * Start AR now (call it straight from a tap: browsers need the user's gesture).
- * glb: the print as GLB bytes, standing up (face toward +z).
+ * glb: the print as GLB bytes, standing up (face toward +z) - or, to browse
+ * several prints, gallery: { count, index, load(i) -> Promise<{ glb, sizeM, name }> }
+ * (‹ › buttons step through them; each is built when it's first shown).
+ * angle: "stand" | "tilt" (leaning back 45 degrees) | "flat".
  * Resolves when AR has started; onEnd runs when it closes.
  */
-export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onEnd = () => {} }) {
-  const overlay = buildOverlay();
+export async function startWebXRAR({ glb = null, sizeM = 0.2, name = "", gallery = null, angle = "stand", spin = false, onEnd = () => {} }) {
+  gallery ??= { count: 1, index: 0, load: async () => ({ glb, sizeM, name }) };
+  const overlay = buildOverlay(gallery.count > 1);
   document.body.append(overlay.root);
   let session;
   try {
@@ -53,11 +57,41 @@ export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onE
   holder.add(tilt);
   holder.visible = false;
   scene.add(holder);
-  let isFlat = flat, spinning = spin, turnBy = 0;
-  tilt.rotation.x = isFlat ? -Math.PI / 2 : 0;
-  new GLTFLoader().parse(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), "", (gltf) => {
-    tilt.add(gltf.scene);
-  }, (err) => console.error("AR model", err));
+  const ANGLES = { stand: 0, tilt: -Math.PI / 4, flat: -Math.PI / 2 }, ORDER = ["stand", "tilt", "flat"];
+  let pose = ANGLES[angle] != null ? angle : "stand", spinning = spin, turnBy = 0;
+  tilt.rotation.x = ANGLES[pose];
+
+  // the print(s): built on first show, kept, the next one made ready in the background
+  const made = new Map();
+  const parse = (bytes) => new Promise((res, rej) =>
+    new GLTFLoader().parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), "", (g) => res(g.scene), rej));
+  const get = (i) => {
+    if (!made.has(i)) made.set(i, gallery.load(i).then(async (m) => ({ ...m, obj: await parse(m.glb) })).catch((err) => {
+      made.delete(i);
+      throw err;
+    }));
+    return made.get(i);
+  };
+  let at = gallery.index, showing = null, swapSeq = 0;
+  const show = async (i) => {
+    const seq = ++swapSeq;
+    at = (i + gallery.count) % gallery.count;
+    overlay.title(gallery.count > 1 ? `loading ${at + 1} of ${gallery.count}…` : "loading…");
+    try {
+      const m = await get(at);
+      if (seq !== swapSeq) return;
+      if (showing) tilt.remove(showing);
+      tilt.add(m.obj);
+      showing = m.obj;
+      sizeM = m.sizeM || sizeM;
+      overlay.title(gallery.count > 1 ? `${m.name || "untitled"} · ${at + 1} of ${gallery.count}` : (m.name || ""));
+      if (gallery.count > 1) get((at + 1) % gallery.count).catch(() => {});   // the next one, ready
+    } catch (err) {
+      console.error("AR model", err);
+      if (seq === swapSeq) overlay.title("couldn't build this one: try the next");
+    }
+  };
+  show(at);
 
   const camPos = new THREE.Vector3(), camDir = new THREE.Vector3(), camQ = new THREE.Quaternion();
   const vel = new THREE.Vector3(), tmp = new THREE.Vector3();
@@ -131,11 +165,13 @@ export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onE
 
   overlay.on("spin", () => { spinning = !spinning; return spinning; });
   overlay.on("flip", () => { turnBy += Math.PI; });
-  overlay.on("flat", () => { isFlat = !isFlat; return isFlat; });
+  overlay.on("angle", () => { pose = ORDER[(ORDER.indexOf(pose) + 1) % ORDER.length]; overlay.angle(pose); });
+  overlay.on("prev", () => { show(at - 1); });
+  overlay.on("next", () => { show(at + 1); });
   overlay.on("here", () => bringHere());
   overlay.on("done", () => session.end().catch(() => {}));
   overlay.set("spin", spinning);
-  overlay.set("flat", isFlat);
+  overlay.angle(pose);
 
   // no overlay (a browser without dom-overlay): a tap brings it back in front
   session.addEventListener("select", () => { if (!session.domOverlayState) bringHere(); });
@@ -166,7 +202,7 @@ export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onE
       }
       if (spinning) holder.rotation.y += dt * 2 * Math.PI / SPIN_S;
       if (turnBy) { const step = Math.sign(turnBy) * Math.min(Math.abs(turnBy), dt * Math.PI * 1.6); holder.rotation.y += step; turnBy -= step; }
-      const goal = isFlat ? -Math.PI / 2 : 0;
+      const goal = ANGLES[pose];
       tilt.rotation.x += (goal - tilt.rotation.x) * Math.min(1, dt * 8);
     }
     renderer.render(scene, camera);
@@ -183,20 +219,23 @@ export async function startWebXRAR({ glb, sizeM, flat = false, spin = false, onE
 }
 
 /** The on-screen controls over the camera view. */
-function buildOverlay() {
+function buildOverlay(browse = false) {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const root = el("div", "xr-ui");
   const surface = el("div", "xr-surface");
   const hint = el("p", "xr-hint", "finding your room… move the phone a little");
+  const title = el("p", "xr-title", "");
   const bar = el("div", "xr-bar");
   const btns = {};
-  for (const [k, label] of [["spin", "↻ spin"], ["flip", "⇅ flip"], ["flat", "▭ lay flat"], ["here", "◎ bring here"], ["done", "✕ done"]]) {
+  const list = [["spin", "↻ spin"], ["flip", "⇅ flip"], ["angle", "▯ standing"], ["here", "◎ bring here"], ["done", "✕ done"]];
+  if (browse) list.unshift(["prev", "‹ prev"]), list.splice(list.length - 1, 0, ["next", "next ›"]);
+  for (const [k, label] of list) {
     const b = el("button", `xr-btn xr-${k}`, label);
     b.type = "button";
     btns[k] = b;
     bar.append(b);
   }
-  root.append(surface, hint, bar);
+  root.append(surface, hint, title, bar);
   const handlers = {};
   for (const [k, b] of Object.entries(btns)) {
     b.addEventListener("click", (e) => {
@@ -205,15 +244,14 @@ function buildOverlay() {
       if (typeof r === "boolean") set(k, r);
     });
   }
-  function set(k, on) {
-    btns[k].classList.toggle("on", !!on);
-    if (k === "flat") btns.flat.textContent = on ? "▯ stand up" : "▭ lay flat";
-  }
+  function set(k, on) { btns[k].classList.toggle("on", !!on); }
   let buzzed = 0;
   return {
     root, surface,
     on: (k, fn) => { handlers[k] = fn; },
     set,
+    title(t) { title.textContent = t; title.hidden = !t; },
+    angle(p) { btns.angle.textContent = { stand: "▯ standing", tilt: "◸ 45°", flat: "▭ flat" }[p]; },
     hint() {
       hint.textContent = "drag to move it (up and down too) · flick it to send it gliding · pinch to push it away or bring it closer · twist to turn · walk into it to bump it";
       setTimeout(() => hint.classList.add("fade"), 7000);

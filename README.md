@@ -251,7 +251,16 @@ artwork; colours come in through CSS variables).
 
 ## 05 Size: real size, AR and comparisons
 
-On Android (WebXR: Samsung Internet or Chrome), AR uses HueLite's own viewer (`src/arview.js`, three.js) instead of model-viewer, whose AR starts a model 1 m+ away and only slides it on the floor. Ours places the print in front of you, sized to fill about two thirds of the view. One finger drags it in the screen's plane (up and down too) and a flick sends it gliding. Two fingers pinch it nearer or further and twist it. The phone bumps it when it comes within 16 cm. Buttons: spin, flip, lay flat / stand up, bring here, done. iPhone keeps model-viewer's Quick Look.
+On Android (WebXR: Samsung Internet or Chrome), AR uses HueLite's own viewer (`src/arview.js`, three.js) instead of model-viewer, whose AR starts a model 1 m+ away and only slides it on the floor. Ours places the print in front of you, sized to fill about two thirds of the view. One finger drags it in the screen's plane (up and down too) and a flick sends it gliding. Two fingers pinch it nearer or further and twist it. The phone bumps it when it comes within 16 cm. Buttons: spin, flip, angle (standing, 45°, flat), bring here, done. iPhone keeps model-viewer's Quick Look.
+
+The AR model (src/engine/glb.js, fed by arAssets() in main.js) follows the export:
+- the shape as exported, on a grid of up to 160k cells (about 0.4 mm on a 200 mm print), with normals from the relief so it catches the light;
+- sides textured with each layer in its filament's colour and a faint line between layers;
+- the export's traced raised parts (front branding, art border) as real geometry;
+- 2048 px front and back pictures.
+A 200 mm print is about 10 MB.
+
+AR from the projects shelf (the "AR" button, WebXR browsers only) opens a gallery: ‹ prev / next › swap prints in place. Each one is built from its saved solve when first shown, and the next is prepared in the background.
 
 Placement: on a table, floating, or on a wall. AR can only slide a model along the surface, so "floating" builds the model with an invisible 1 mm anchor at the floor and the print standing 30 cm, 1 m or 1.5 m above it. "Spin" adds a looping turntable animation, which keeps playing in AR, so the back comes round.
 
@@ -266,8 +275,8 @@ A fifth stage after Export (it only needs a solve; "next: …" and progress igno
   face up; "on a wall" stands it up and places it on a wall.
 - **Measurements:** size in inches to the nearest 1/16 (feet and inches past 2 ft), cm and mm, thickness,
   area, and estimated weight in g and oz.
-- **Compared with:** a to-scale drawing of the print (its real front) beside an iPhone, the face of a standard
-  US brick, a soda can, a credit card, a dollar bill, letter paper or a door, or all of them, plus a few
+- **Compared with:** a to-scale drawing of the print (its real front) beside an iPhone, the top of a standard
+  US brick (with its three holes), a soda can, a credit card, a dollar bill, letter paper or a door, or all of them, plus a few
   comparisons in words (src/sizeview.js). The drawings are our own simple shapes.
 
 WebXR AR works in both Samsung Internet and Chrome on Android (it worked on a Fold in Samsung Internet). After one failed start, model-viewer won't offer WebXR again until the page reloads, so the Size screen offers "try AR again", which reloads back to it.

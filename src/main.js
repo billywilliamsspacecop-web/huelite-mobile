@@ -1450,6 +1450,45 @@ function printSize(d) {
 
 /** The shelf: every print on edge in a sideways row (shelf.js), with sorting
  *  and a folder filter above it. */
+// ---- AR from the shelf: walk through the saved prints in the room, one at a time
+let xrAROk = false;               // this browser has WebXR AR (Android); found out at start
+const xrARCheck = import("./arview.js").then((m) => m.canWebXRAR()).then((ok) => { xrAROk = ok; }).catch(() => {});
+
+/** One saved project's AR model, built from its saved solve (lent to the app
+ *  for the moment, like the shelf's pictures). */
+async function arModelFor(rec) {
+  const [prepped, solved] = await Promise.all([store.getFile(rec.id, "prepped"), store.getFile(rec.id, "solved")]);
+  if (!prepped || !solved) throw new Error("not solved yet");
+  const d = sanitizeProject(rec.data), lh = d.solve.layer_height_mm;
+  const { lut } = solve.buildLut(d.solve.filaments, lh, d.solve.band_mode || "solid");
+  return withProject({ project: d, prepped: { mask: prepped.mask || null, w: prepped.w, h: prepped.h }, proxy: null,
+                       solved: { heights: solved.heights, w: solved.w, h: solved.h, lut } }, async () => {
+    const a = await arAssets();
+    return { glb: makeGlb({ ...a.geo, upright: true }), sizeM: a.sizeM, name: a.name };
+  });
+}
+
+if (import.meta.env.DEV) window.__arModelFor = arModelFor;     // the test harness builds a library model directly
+
+async function shelfAR(startId, recs) {
+  if (!recs.length) return;
+  arBusy = true;
+  try {
+    const { startWebXRAR } = await import("./arview.js");
+    if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { /* already out */ } await new Promise((r) => setTimeout(r, 250)); }
+    // one at a time, in the shelf pictures' queue (both borrow app.project)
+    const load = (i) => { const job = facesQueue.then(() => arModelFor(recs[i])); facesQueue = job.catch(() => {}); return job; };
+    const first = Math.max(0, recs.findIndex((r) => r.id === startId));
+    const d0 = recs[first].data, s0 = printSize(d0);
+    await startWebXRAR({ gallery: { count: recs.length, index: first, load }, sizeM: Math.max(s0.w || 200, s0.h || 200) / 1000,
+      angle: "stand", onEnd: () => { arBusy = false; onResize(); } });
+  } catch (err) {
+    console.error(err);
+    arBusy = false;
+    toast(`AR didn't start (${err?.name || "error"}). Check the camera is allowed and "Google Play Services for AR" is up to date.`, 3600);
+  }
+}
+
 function menuShelf(screen) {
   const holder = h("div", { class: "shelf-holder" }, loader("loading projects", true));
   const sortKey = SORTS[pref("sort", "recent")] ? pref("sort", "recent") : "recent";
@@ -1464,7 +1503,7 @@ function menuShelf(screen) {
     h("button", { class: "btn wide", onclick: () => backupAllProjects() }, "back up all projects (.zip)"),
     h("button", { class: "btn wide gap-top", onclick: () => zipPicker.click() }, "import a project or a backup (.zip)")));
 
-  store.listProjects().then((raw) => {
+  Promise.all([store.listProjects(), xrARCheck]).then(([raw]) => {
     const recs = raw.map((r) => ({ ...r, data: sanitizeProject(r.data) }));
     if (!recs.length) {
       holder.replaceChildren(h("p", { class: "meta shelf-empty" }, "nothing saved yet - projects you start are kept on this phone."));
@@ -1492,6 +1531,7 @@ function menuShelf(screen) {
         sub: [when, next ? `next: ${STAGE_LABELS[next].toLowerCase()}` : "complete", d.group ? folderLeaf(d.group) : null].filter(Boolean).join(" · "),
         pips: WORK_STAGES.map((st) => [STAGE_LABELS[st], d.status[st] === COMPLETE]),
         hexes: d.solve.filaments.map((f) => f.hex),
+        ar: xrAROk && d.status.solve === COMPLETE,
         aspect: Math.max(0.3, Math.min(3, size.ar)).toFixed(3),
         front: async () => (await shelfFaces(r)).front || r.thumb,
         back: async () => (await shelfFaces(r)).back,
@@ -1500,6 +1540,7 @@ function menuShelf(screen) {
     const lastId = pref("shelfAt", "");
     const shelf = createShelf(items, {
       open: (id) => { setPref("shelfAt", id); openProject(id); },
+      ar: (id) => shelfAR(id, shown.filter((r) => r.data.status.solve === COMPLETE)),
       more: (id) => projectActions(shown.find((r) => r.id === id), folders),
     }, { start: Math.max(0, items.findIndex((x) => x.id === lastId)) });
     disposers.push(() => shelf.destroy());
@@ -2376,6 +2417,76 @@ async function pngBytes(src, maxPx = 1024) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/** Everything the 3D model and AR need from the open project (or one lent by
+ *  withProject): the shape as exported (with the art border's band), sharp
+ *  front and back pictures, the edges' layer strip, and the export's traced
+ *  raised parts (front branding, art border). Pass .geo to makeGlb. */
+async function arAssets() {
+  const { s, lh, baseLayers, mm } = solveSettings();
+  const { w, h: hh } = app.solved;
+  const mask = app.prepped.mask;
+  const back = backSettings();
+  const baseMm = mesh.snappedBaseMm(baseLayers, lh);
+  const thick = baseMm + tallestLayer() * lh;
+  const frontImg = frontPreview(back);
+  const shapeHeights = previewHeights();          // with the art border's band, as exported
+  // the edges' picture: each layer in its filament's colour, a faint line between layers,
+  // the base at the bottom (row 0 = the top of the print)
+  const layerStrip = () => {
+    const bands = mesh.bandBounds(s.filaments);
+    const rows = 6, H = Math.min(2048, Math.max(8, Math.ceil(thick / lh) * rows));
+    const c = document.createElement("canvas");
+    c.width = 4; c.height = H;
+    const ctx = c.getContext("2d");
+    for (let y = 0; y < H; y++) {
+      const z = thick * (1 - (y + 0.5) / H);                        // mm from the bottom
+      const k = z < baseMm ? 0 : Math.ceil((z - baseMm) / lh);       // layer above the base (0 = base)
+      const band = bands.find((b) => k > b.start_h && k <= b.end_h) || (k <= 0 ? bands[0] : bands[bands.length - 1]);
+      const rgb = hexToRgb(band?.hex || s.filaments[0].hex);
+      const inLayer = ((z < baseMm ? z : z - baseMm) / lh) % 1;
+      const line = inLayer < 1 / rows ? 0.82 : 1;                    // the layer line: a touch darker
+      ctx.fillStyle = `rgb(${rgb.map((v) => Math.round(v * line)).join(",")})`;
+      ctx.fillRect(0, y, 4, 1);
+    }
+    return ctx.getImageData(0, 0, 4, H);
+  };
+  // the raised parts the export adds as traced meshes: the front branding, the art border's pattern
+  const exportExtras = async () => {
+    const out = [];
+    const rgbOf = (slot) => hexToRgb((s.filaments.find((f) => f.slot === slot) || s.filaments[0]).hex);
+    try {
+      const ring = artBorderPlan();
+      if (ring?.patterned) {
+        const art = backart.renderRingTop(mesh.modelGrid(modelArgs()), { pattern: back.pattern, design: back.design,
+          seed: back.seed, weight: back.weight ?? 1, ...backFrame(back), title: app.project.name });
+        for (const p of backart.ringParts(art, { z0: ring.z0, z1: ring.z1, slot: ring.slot, restSlot: ring.inlay ? ring.restSlot : null })) {
+          out.push({ vertices: p.mesh.vertices, triangles: p.mesh.triangles, rgb: rgbOf(p.extruder) });
+        }
+      }
+      const brand = brandPlan();
+      if (brand?.ok) {
+        const art = await backart.renderBrandTop(mesh.modelGrid(modelArgs()), { rimMm: brand.rimMm });
+        if (art.fits) for (const p of backart.ringParts(art, { z0: brand.z0, z1: brand.z1, slot: brand.slot })) {
+          out.push({ vertices: p.mesh.vertices, triangles: p.mesh.triangles, rgb: rgbOf(p.extruder) });
+        }
+      }
+    } catch (err) { console.warn("AR: raised parts left out", err); }
+    return out;
+  };
+  const plan = backPlan(back);
+  const art = await backart.renderBack(mesh.modelGrid(modelArgs()), { ...backArtOpts(back), maxPixels: 2_500_000, minPx: 0.1 });
+  const shown = back.enabled && plan.usable ? art : { ...art, field: new Float32Array(art.field.length) };
+  // sharp pictures: 2048 px (phones take 4096), the edges' layer strip at full height
+  const [front, backPng] = await Promise.all([pngBytes(frontImg, 2048), pngBytes(backart.backPreview(shown, s.filaments[0].hex, plan.hex), 2048)]);
+  const sideTex = await pngBytes(layerStrip(), 4096);
+  const extra = await exportExtras();
+  return {
+    name: app.project.name, sizeM: Math.max(mm, mm * hh / w) / 1000,
+    geo: { heights: shapeHeights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
+           sideTex, zMaxMm: thick, extra, edgeRgb: hexToRgb(s.filaments[0].hex) },
+  };
+}
+
 function renderSize(screen, action) {
   if (!app.solved) {
     screen.append(h("div", { class: "todo" }, h("b", {}, "nothing solved"), "Go back to Solve and continue from there."));
@@ -2418,7 +2529,7 @@ function renderSize(screen, action) {
       arNote.textContent = "starting AR… allow the camera if asked.";
       try {
         const { startWebXRAR } = await import("./arview.js");
-        await startWebXRAR({ glb: arBytes, sizeM: Math.max(mm, Hmm) / 1000, flat: arPlace === "floor", spin: arSpin,
+        await startWebXRAR({ glb: arBytes, sizeM: Math.max(mm, Hmm) / 1000, name: app.project.name, angle: arPlace === "floor" ? "flat" : "stand", spin: arSpin,
           onEnd: () => { arBusy = false; arBtn.disabled = false; paintArNote(); onResize(); } });
         arNote.textContent = "AR is on.";
       } catch (err) {
@@ -2457,25 +2568,19 @@ function renderSize(screen, action) {
   const arBtn = h("button", { class: "btn primary", type: "button", disabled: true,
     onpointerdown: () => { arBusy = true; }, onclick: () => (arDead ? retryAR() : startAR()) }, "view in AR");
   let mv = null, glbUrl = null, buildSeq = 0, arOffered = false, textures = null;
-  let ownAR = false, arBytes = null;           // our WebXR viewer (Android) and its model: standing, no anchor, no spin
+  let ownAR = false, arBytes = null;
+  // (ownAR: our WebXR viewer on Android; arBytes: its model, standing, no anchor, no spin)
   import("./arview.js").then((m) => m.canWebXRAR()).then((ok) => { ownAR = ok; paintLift(); if (ok && arBytes) { arBtn.disabled = false; paintArNote(); } }).catch(() => {});
   disposers.push(() => { if (glbUrl) URL.revokeObjectURL(glbUrl); });
   const build = async () => {
     const seq = ++buildSeq;
     // the pictures once; a placement or spin change only rewrites the model
-    textures ??= (async () => {
-      const plan = backPlan(back);
-      const art = await backart.renderBack(mesh.modelGrid(modelArgs()), { ...backArtOpts(back), maxPixels: 800_000, minPx: 0.15 });
-      const shown = back.enabled && plan.usable ? art : { ...art, field: new Float32Array(art.field.length) };
-      return Promise.all([pngBytes(frontImg), pngBytes(backart.backPreview(shown, s.filaments[0].hex, plan.hex))]);
-    })();
-    const [front, backPng] = await textures;
+    textures ??= arAssets();
+    const assets = await textures;
     if (seq !== buildSeq || !host.isConnected) return;
     const floating = arPlace === "float", spin = arSpin && arPlace !== "wall";
-    const bytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
-      edgeRgb: hexToRgb(s.filaments[0].hex), upright: arPlace === "wall", liftM: floating ? arLift : 0, spinS: spin ? 14 : 0 });
-    arBytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
-      edgeRgb: hexToRgb(s.filaments[0].hex), upright: true });
+    const bytes = makeGlb({ ...assets.geo, upright: arPlace === "wall", liftM: floating ? arLift : 0, spinS: spin ? 14 : 0 });
+    arBytes = makeGlb({ ...assets.geo, upright: true });
     if (ownAR) { arBtn.disabled = false; paintArNote(); }
     if (glbUrl) URL.revokeObjectURL(glbUrl);
     glbUrl = URL.createObjectURL(new Blob([bytes], { type: "model/gltf-binary" }));
@@ -3629,7 +3734,8 @@ function applyHints() { document.documentElement.dataset.hints = pref("hints", "
 // from a tap, so the first tap goes full screen, and so does the next tap
 // after the phone's back gesture leaves it.
 const canFull = () => !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
-function enterFull() {
+function enterFull(e) {
+  if (e?.target?.closest?.(".shelf-ar")) return;      // that tap is starting AR, which takes the screen itself
   if (arBusy || pref("fullscreen", "on") !== "on" || !canFull() || document.fullscreenElement) return;
   document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
 }

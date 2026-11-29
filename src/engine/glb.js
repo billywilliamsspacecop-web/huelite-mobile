@@ -5,8 +5,13 @@
 // the underside with its back art, and the edges are the base filament.
 
 /**
- * grid: { heights (layers), w, h, mask|null }, sizes in mm, cols = how many
- * grid cells across (the long edge). front/back: PNG bytes (Uint8Array) or null.
+ * grid: { heights (layers), w, h, mask|null }, sizes in mm. front/back: PNG
+ * bytes (Uint8Array) or null.
+ * cellCap: at most this many grid cells (about 0.4 mm cells on a 200 mm print).
+ * sideTex + zMaxMm: the edges' picture (filament bands with layer lines, row 0
+ *   at zMaxMm, the bottom row at 0), so the sides read like a real print.
+ * extra: traced parts from the export ({ vertices (mm, model coords: z up, +y
+ *   the picture's top), triangles, rgb }): the raised branding, art border.
  * upright: true stands it up facing +Z (for a wall), false lies it face up.
  * liftM: > 0 floats it that many metres up. AR sets a model's lowest point on
  *   the floor, so an invisible speck at the origin is that lowest point and the
@@ -14,9 +19,11 @@
  * spinS: > 0 turns it round once every spinS seconds (a looping animation,
  *   which keeps playing in AR), so the back comes round too.
  */
-export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, maxCells = 180,
-                          front = null, back = null, edgeRgb = [40, 40, 38], upright = false, liftM = 0, spinS = 0 }) {
-  const f = Math.max(1, Math.ceil(Math.max(w, h) / maxCells));
+export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, cellCap = 160_000, maxCells = 0,
+                          front = null, back = null, sideTex = null, zMaxMm = 0, extra = [],
+                          edgeRgb = [40, 40, 38], upright = false, liftM = 0, spinS = 0 }) {
+  let f = Math.max(1, Math.ceil(Math.sqrt(w * h / cellCap)));
+  if (maxCells) f = Math.max(f, Math.ceil(Math.max(w, h) / maxCells));
   const cw = Math.ceil(w / f), ch = Math.ceil(h / f);
   const cell = widthMm / w * f / 1000;                       // metres per grid cell
   const Wm = widthMm / 1000, Hm = widthMm * h / w / 1000;
@@ -32,56 +39,86 @@ export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, m
   }
   const isIn = (cx, cy) => cx >= 0 && cy >= 0 && cx < cw && cy < ch && inside[cy * cw + cx];
   // corner heights: the mean of the inside cells around each grid point
-  const vh = new Float32Array((cw + 1) * (ch + 1));
+  const GW = cw + 1;
+  const vh = new Float32Array(GW * (ch + 1)), used = new Uint8Array(GW * (ch + 1));
   for (let gy = 0; gy <= ch; gy++) for (let gx = 0; gx <= cw; gx++) {
     let s = 0, n = 0;
     for (const [dx, dy] of [[-1, -1], [0, -1], [-1, 0], [0, 0]]) {
       if (isIn(gx + dx, gy + dy)) { s += top[(gy + dy) * cw + gx + dx]; n++; }
     }
-    vh[gy * (cw + 1) + gx] = n ? s / n : 0;
+    vh[gy * GW + gx] = n ? s / n : 0;
+    used[gy * GW + gx] = n ? 1 : 0;
   }
   const X = (gx) => Math.min(gx * cell, Wm) - Wm / 2;          // model x
   const Z = (gy) => Math.min(gy * cell, Hm) - Hm / 2;          // model z: image top = -z (away)
   const U = (gx) => Math.min(1, gx * cell / Wm), V = (gy) => Math.min(1, gy * cell / Hm);
+  const g = (gx, gy) => vh[gy * GW + gx];
 
+  // top and bottom: shared grid vertices (smooth shading from the relief's slope)
   const prims = { top: newPrim(), bottom: newPrim(), side: newPrim() };
-  const quad = (p, pts, n) => {                                // pts: 4 x [x, y, z, u, v], counter-clockwise from outside
-    const o = p.pos.length / 3;
-    for (const [x, y, z, u, v] of pts) { p.pos.push(x, y, z); p.nrm.push(...n); p.uv.push(u, v); }
+  const topIdx = new Int32Array(GW * (ch + 1)).fill(-1);
+  for (let gy = 0; gy <= ch; gy++) for (let gx = 0; gx <= cw; gx++) {
+    const k = gy * GW + gx;
+    if (!used[k]) continue;
+    const hx = (a, b) => (used[gy * GW + a] ? g(a, gy) : g(gx, gy)) - (used[gy * GW + b] ? g(b, gy) : g(gx, gy));
+    const hz = (a, b) => (used[a * GW + gx] ? g(gx, a) : g(gx, gy)) - (used[b * GW + gx] ? g(gx, b) : g(gx, gy));
+    const dx = hx(Math.min(cw, gx + 1), Math.max(0, gx - 1)) / (2 * cell);
+    const dz = hz(Math.min(ch, gy + 1), Math.max(0, gy - 1)) / (2 * cell);
+    const len = Math.hypot(dx, 1, dz);
+    const t = prims.top;
+    topIdx[k] = t.pos.length / 3;
+    t.pos.push(X(gx), g(gx, gy), Z(gy)); t.nrm.push(-dx / len, 1 / len, -dz / len); t.uv.push(U(gx), V(gy));
+  }
+  // the underside is flat: one strip per run of inside cells in a row (its art is
+  // mirrored left to right, as when turned over)
+  for (let cy = 0; cy < ch; cy++) {
+    for (let cx = 0; cx < cw;) {
+      if (!inside[cy * cw + cx]) { cx++; continue; }
+      const c0 = cx;
+      while (cx < cw && inside[cy * cw + cx]) cx++;
+      const p = prims.bottom, o = p.pos.length / 3;
+      for (const [gx, gy] of [[c0, cy], [cx, cy], [cx, cy + 1], [c0, cy + 1]]) {
+        p.pos.push(X(gx), 0, Z(gy)); p.nrm.push(0, -1, 0); p.uv.push(1 - U(gx), V(gy));
+      }
+      p.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    }
+  }
+  const zTex = zMaxMm > 0 ? zMaxMm / 1000 : 0;
+  const sideV = (y) => (zTex ? 1 - Math.min(1, y / zTex) : 0);
+  const wall = (ax, az, ay, bx, bz, by, n) => {
+    const p = prims.side, o = p.pos.length / 3;
+    for (const [x, y, z, u] of [[ax, 0, az, 0], [bx, 0, bz, 1], [bx, by, bz, 1], [ax, ay, az, 0]]) {
+      p.pos.push(x, y, z); p.nrm.push(...n); p.uv.push(u, sideV(y));
+    }
     p.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
   };
   for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
     if (!inside[cy * cw + cx]) continue;
-    const g = (gx, gy) => vh[gy * (cw + 1) + gx];
-    // top, seen from +y: (cx,cy+1) (cx+1,cy+1) (cx+1,cy) (cx,cy) runs counter-clockwise
-    quad(prims.top, [
-      [X(cx), g(cx, cy + 1), Z(cy + 1), U(cx), V(cy + 1)],
-      [X(cx + 1), g(cx + 1, cy + 1), Z(cy + 1), U(cx + 1), V(cy + 1)],
-      [X(cx + 1), g(cx + 1, cy), Z(cy), U(cx + 1), V(cy)],
-      [X(cx), g(cx, cy), Z(cy), U(cx), V(cy)]], [0, 1, 0]);
-    // underside, seen from -y; its art is mirrored left to right (as when turned over)
-    quad(prims.bottom, [
-      [X(cx), 0, Z(cy), 1 - U(cx), V(cy)],
-      [X(cx + 1), 0, Z(cy), 1 - U(cx + 1), V(cy)],
-      [X(cx + 1), 0, Z(cy + 1), 1 - U(cx + 1), V(cy + 1)],
-      [X(cx), 0, Z(cy + 1), 1 - U(cx), V(cy + 1)]], [0, -1, 0]);
+    const a = cy * GW + cx, b = a + 1, c = a + GW + 1, d = a + GW;   // (cx,cy) (cx+1,cy) (cx+1,cy+1) (cx,cy+1)
+    // top, seen from +y: d c b a runs counter-clockwise
+    prims.top.idx.push(topIdx[d], topIdx[c], topIdx[b], topIdx[d], topIdx[b], topIdx[a]);
     // walls where the neighbour is outside
-    const wall = (ax, az, ay, bx, bz, by, n) => quad(prims.side, [
-      [ax, 0, az, 0, 0], [bx, 0, bz, 1, 0], [bx, by, bz, 1, 1], [ax, ay, az, 0, 1]], n);
     if (!isIn(cx, cy - 1)) wall(X(cx + 1), Z(cy), g(cx + 1, cy), X(cx), Z(cy), g(cx, cy), [0, 0, -1]);
     if (!isIn(cx, cy + 1)) wall(X(cx), Z(cy + 1), g(cx, cy + 1), X(cx + 1), Z(cy + 1), g(cx + 1, cy + 1), [0, 0, 1]);
     if (!isIn(cx - 1, cy)) wall(X(cx), Z(cy), g(cx, cy), X(cx), Z(cy + 1), g(cx, cy + 1), [-1, 0, 0]);
     if (!isIn(cx + 1, cy)) wall(X(cx + 1), Z(cy + 1), g(cx + 1, cy + 1), X(cx + 1), Z(cy), g(cx + 1, cy), [1, 0, 0]);
   }
+  // the export's traced parts, in glTF axes: (x, y, z) mm -> (x, z, -y) m
+  const extras = [];
+  for (const e of extra) {
+    if (!e?.triangles?.length) continue;
+    const v = e.vertices, pos = new Float32Array(v.length);
+    for (let i = 0; i < v.length; i += 3) { pos[i] = v[i] / 1000; pos[i + 1] = v[i + 2] / 1000; pos[i + 2] = -v[i + 1] / 1000; }
+    extras.push({ pos, idx: e.triangles instanceof Uint32Array ? e.triangles : Uint32Array.from(e.triangles), rgb: e.rgb || edgeRgb });
+  }
   if (liftM > 0) upright = true;
-  // the slab's middle (x, z) is the spin axis; its thickness sits off it a little, which is fine
-  return pack(prims, { front, back, edgeRgb, upright, liftM, spinS, halfH: Hm / 2 });
+  return pack(prims, { front, back, sideTex, extras, edgeRgb, upright, liftM, spinS, halfH: Hm / 2 });
 }
 
 function newPrim() { return { pos: [], nrm: [], uv: [], idx: [] }; }
 
 /** glTF JSON + one binary buffer: three primitives, up to two PNG textures. */
-function pack(prims, { front, back, edgeRgb, upright, liftM = 0, spinS = 0, halfH = 0 }) {
+function pack(prims, { front, back, sideTex = null, extras = [], edgeRgb, upright, liftM = 0, spinS = 0, halfH = 0 }) {
   const bin = [], views = [], accessors = [];
   let off = 0;
   const addView = (bytes, target) => {
@@ -118,7 +155,8 @@ function pack(prims, { front, back, edgeRgb, upright, liftM = 0, spinS = 0, half
     return materials.length - 1;
   };
   const edgeMat = plain(edgeRgb, "edge");
-  const mats = { top: front ? texMat(front, "front") : edgeMat, bottom: back ? texMat(back, "back") : edgeMat, side: edgeMat };
+  const mats = { top: front ? texMat(front, "front") : edgeMat, bottom: back ? texMat(back, "back") : edgeMat,
+                 side: sideTex ? texMat(sideTex, "layers") : edgeMat };
   const primitives = [];
   for (const [k, p] of Object.entries(prims)) {
     if (!p.idx.length) continue;
@@ -131,6 +169,11 @@ function pack(prims, { front, back, edgeRgb, upright, liftM = 0, spinS = 0, half
       indices: addAccessor(new Uint32Array(p.idx), "SCALAR", 5125, 34963),
       material: mats[k],
     });
+  }
+  for (const [i, e] of extras.entries()) {
+    // flat-shaded (no normals: viewers compute them per face), one filament colour each
+    primitives.push({ attributes: { POSITION: addAccessor(e.pos, "VEC3", 5126, 34962, true) },
+                      indices: addAccessor(e.idx, "SCALAR", 5125, 34963), material: plain(e.rgb, `part ${i + 1}`) });
   }
   // upright: turn +90 degrees about x, so the face (+y) looks along +z (out of the wall)
   // and the picture's top (-z) points up
