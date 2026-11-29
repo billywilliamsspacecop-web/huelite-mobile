@@ -583,6 +583,9 @@ function onResize() {
     // a soft keyboard can shrink the window; never rebuild a screen mid-typing
     const a = document.activeElement;
     if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA")) return;
+    // AR takes the whole screen (and leaving full screen first resizes too): rebuilding
+    // now would throw away the 3D viewer and end the AR session. Catch up when AR ends.
+    if (arBusy) return;
     const next = measureLayout();
     const rebuild = next.side !== layout.side || next.dual !== layout.dual || next.short !== layout.short;
     const keep = root.querySelector(".pane.ctrl")?.scrollTop || 0;
@@ -2406,6 +2409,14 @@ function renderSize(screen, action) {
     if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch { /* already out */ } await new Promise((r) => setTimeout(r, 250)); }
     arNote.textContent = "starting AR… allow the camera if asked, then move the phone slowly so it can find a surface.";
     try { await mv?.activateAR?.(); } catch (err) { console.error(err); arFailed(); }
+    // iPhone's Quick Look opens outside the page, and a start that never happens
+    // sends no status: don't leave the layout frozen
+    // (a camera or ARCore prompt can take a while on Android, so wait long there)
+    const quickLook = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && "ontouchend" in document;
+    setTimeout(() => {
+      const st = mv?.getAttribute("ar-status");
+      if (arBusy && st !== "session-started" && st !== "object-placed") { arBusy = false; onResize(); }
+    }, quickLook ? 1500 : 60000);
   };
   // after a failed start model-viewer won't try WebXR again until the page
   // reloads, so "try again" reloads straight back to this screen
@@ -2495,7 +2506,7 @@ function renderSize(screen, action) {
       const st = e.detail?.status;
       if (st === "session-started") arNote.textContent = "AR is on: point at " + (arPlace === "wall" ? "a wall" : "a table or the floor") + " and tap to place it.";
       else if (st === "failed") arFailed();
-      else if (st === "not-presenting") { arBusy = false; arBtn.disabled = false; }
+      else if (st === "not-presenting") { arBusy = false; arBtn.disabled = false; onResize(); }
     });
     host.replaceChildren(mv);
     build().catch((err) => { console.error(err); arNote.textContent = "couldn't build the 3D model."; });
