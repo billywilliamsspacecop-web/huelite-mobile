@@ -251,6 +251,8 @@ artwork; colours come in through CSS variables).
 
 ## 05 Size: real size, AR and comparisons
 
+Placement: on a table, floating, or on a wall. AR can only slide a model along the surface, so "floating" builds the model with an invisible 1 mm anchor at the floor and the print standing 30 cm, 1 m or 1.5 m above it. "Spin" adds a looping turntable animation, which keeps playing in AR, so the back comes round.
+
 A fifth stage after Export (it only needs a solve; "next: …" and progress ignore it). Export has a
 "see it at real size, in AR" button, and the stage button reaches it too.
 

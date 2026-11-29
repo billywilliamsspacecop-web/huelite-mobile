@@ -2357,7 +2357,9 @@ async function saveSolved() {
 // The print at its real size: a 3D model you can put in the room with AR
 // (model-viewer: WebXR on Android Chrome, Quick Look on iPhone), its size in
 // inches and centimetres, and a to-scale drawing next to everyday things.
-let arPlace = "floor";        // floor = lying on a table | wall = hanging
+let arPlace = "floor";        // floor = lying on a table | wall = hanging | float = standing in the air
+let arLift = 1;               // floating: metres above the spot you tap
+let arSpin = false;           // turn round slowly (in AR too), so the back comes round
 let cmpPick = "";             // which everyday thing to compare with ("" = pick by size)
 
 /** PNG bytes of a canvas (or ImageData), at most maxPx on its long edge. */
@@ -2390,6 +2392,12 @@ function renderSize(screen, action) {
   // ---- 3D and AR
   const host = h("div", { class: "ar-host" }, loader("loading 3D", true));
   const arNote = h("p", { class: "meta ar-note" });
+  const paintArNote = () => {
+    if (arBtn.disabled || arDead) return;           // a "can't" or "try again" message stays
+    arNote.textContent = `tap "view in AR" and point the camera at ${arPlace === "wall" ? "a wall" : "the floor"}. it's at its real size (it can't be scaled). ` +
+      (arPlace === "float" ? `it floats ${arLift < 1 ? "30 cm" : arLift === 1 ? "1 m" : "1.5 m"} above the spot, standing up. ` : "") +
+      "drag one finger to slide it, twist two fingers to turn it" + (arSpin && arPlace !== "wall" ? ", and it turns by itself so you can see the back." : ".");
+  };
   // AR takes over the screen itself: leave our full screen first, and don't
   // grab it back (enterFull) while AR is starting or running, or Chrome's
   // WebXR session fails without a word
@@ -2416,21 +2424,34 @@ function renderSize(screen, action) {
   };
   const arBtn = h("button", { class: "btn primary", type: "button", disabled: true,
     onpointerdown: () => { arBusy = true; }, onclick: () => (arDead ? retryAR() : startAR()) }, "view in AR");
-  let mv = null, glbUrl = null, buildSeq = 0, arOffered = false;
+  let mv = null, glbUrl = null, buildSeq = 0, arOffered = false, textures = null;
   disposers.push(() => { if (glbUrl) URL.revokeObjectURL(glbUrl); });
   const build = async () => {
     const seq = ++buildSeq;
-    const plan = backPlan(back);
-    const art = await backart.renderBack(mesh.modelGrid(modelArgs()), { ...backArtOpts(back), maxPixels: 800_000, minPx: 0.15 });
-    const shown = back.enabled && plan.usable ? art : { ...art, field: new Float32Array(art.field.length) };
-    const [front, backPng] = await Promise.all([pngBytes(frontImg), pngBytes(backart.backPreview(shown, s.filaments[0].hex, plan.hex))]);
+    // the pictures once; a placement or spin change only rewrites the model
+    textures ??= (async () => {
+      const plan = backPlan(back);
+      const art = await backart.renderBack(mesh.modelGrid(modelArgs()), { ...backArtOpts(back), maxPixels: 800_000, minPx: 0.15 });
+      const shown = back.enabled && plan.usable ? art : { ...art, field: new Float32Array(art.field.length) };
+      return Promise.all([pngBytes(frontImg), pngBytes(backart.backPreview(shown, s.filaments[0].hex, plan.hex))]);
+    })();
+    const [front, backPng] = await textures;
     if (seq !== buildSeq || !host.isConnected) return;
+    const floating = arPlace === "float", spin = arSpin && arPlace !== "wall";
     const bytes = makeGlb({ heights, w, h: hh, mask, widthMm: mm, layerH: lh, baseMm, front, back: backPng,
-      edgeRgb: hexToRgb(s.filaments[0].hex), upright: arPlace === "wall" });
+      edgeRgb: hexToRgb(s.filaments[0].hex), upright: arPlace === "wall", liftM: floating ? arLift : 0, spinS: spin ? 14 : 0 });
     if (glbUrl) URL.revokeObjectURL(glbUrl);
     glbUrl = URL.createObjectURL(new Blob([bytes], { type: "model/gltf-binary" }));
-    mv.setAttribute("ar-placement", arPlace);
-    mv.setAttribute("camera-orbit", arPlace === "wall" ? "0deg 80deg auto" : "0deg 55deg auto");
+    mv.setAttribute("ar-placement", arPlace === "wall" ? "wall" : "floor");
+    // the 3D view: look at the print itself (when floating, not the empty air under it)
+    const r = Math.max(mm, Hmm) / 1000;
+    mv.setAttribute("camera-target", floating ? `0m ${(arLift + Hmm / 2000).toFixed(3)}m 0m` : "auto auto auto");
+    mv.setAttribute("camera-orbit", arPlace === "wall" ? "0deg 80deg auto" : floating ? `0deg 82deg ${(r * 2.2).toFixed(3)}m` : "0deg 55deg auto");
+    // the invisible floor anchor makes the model look a metre tall to the viewer: fix the lens
+    // and let the camera come close, or the print is a speck
+    if (floating) { mv.setAttribute("field-of-view", "30deg"); mv.setAttribute("min-camera-orbit", "auto auto 0.05m"); }
+    else { mv.removeAttribute("field-of-view"); mv.removeAttribute("min-camera-orbit"); }
+    mv.toggleAttribute("autoplay", spin);
     mv.src = glbUrl;
   };
   import("@google/model-viewer").then(() => {
@@ -2446,7 +2467,7 @@ function renderSize(screen, action) {
       const can = arOffered = arOffered || !!mv.canActivateAR;
       if (can && !arDead) {
         arBtn.disabled = false;
-        arNote.textContent = `tap "view in AR", point the camera at ${arPlace === "wall" ? "a wall" : "a table or the floor"}, and it appears at its real size. it can't be scaled.`;
+        paintArNote();
         return;
       }
       // model-viewer said no. Ask the browser ourselves: if it can do AR, it's
@@ -2480,8 +2501,20 @@ function renderSize(screen, action) {
     build().catch((err) => { console.error(err); arNote.textContent = "couldn't build the 3D model."; });
   }).catch((err) => { console.error(err); host.replaceChildren(h("p", { class: "meta" }, "the 3D viewer couldn't load (offline?).")); });
 
-  const placeChips = chipGroup([{ key: "floor", label: "on a table" }, { key: "wall", label: "on a wall" }], arPlace,
-    (k) => { arPlace = k; if (mv) build(); });
+  // where it goes in AR, how high it floats, and whether it turns
+  const liftRow = h("div", { class: "chips ar-lift" });
+  const spinChip = h("button", { type: "button", class: `chip${arSpin ? " on" : ""}`, onclick: () => {
+    arSpin = !arSpin; spinChip.classList.toggle("on", arSpin); if (mv) build(); paintArNote();
+  } }, "↻ spin");
+  const paintLift = () => {
+    liftRow.hidden = arPlace !== "float";
+    spinChip.hidden = arPlace === "wall";
+    liftRow.replaceChildren(h("span", { class: "meta" }, "height"), ...[[0.3, "30 cm"], [1, "1 m"], [1.5, "1.5 m"]].map(([v, label]) =>
+      h("button", { type: "button", class: `chip${arLift === v ? " on" : ""}`, onclick: () => { arLift = v; paintLift(); if (mv) build(); } }, label)));
+  };
+  const placeChips = chipGroup([{ key: "floor", label: "on a table" }, { key: "float", label: "floating" }, { key: "wall", label: "on a wall" }], arPlace,
+    (k) => { arPlace = k; paintLift(); paintArNote(); if (mv) build(); });
+  paintLift();
 
   // ---- measurements
   const est = mesh.estimates({ heights, w, h: hh, mask, filaments: s.filaments, layerH: lh, baseLayers, physicalW: mm,
@@ -2511,7 +2544,7 @@ function renderSize(screen, action) {
   showCmp(pick);
 
   screen.append(
-    pane("view", h("div", { class: "view-bar" }, placeChips), frame(null, host)),
+    pane("view", h("div", { class: "view-bar" }, placeChips), h("div", { class: "view-bar ar-opts" }, spinChip, liftRow), frame(null, host)),
     pane("ctrl",
       arNote,
       head("measurements"),

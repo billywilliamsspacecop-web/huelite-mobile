@@ -8,9 +8,14 @@
  * grid: { heights (layers), w, h, mask|null }, sizes in mm, cols = how many
  * grid cells across (the long edge). front/back: PNG bytes (Uint8Array) or null.
  * upright: true stands it up facing +Z (for a wall), false lies it face up.
+ * liftM: > 0 floats it that many metres up. AR sets a model's lowest point on
+ *   the floor, so an invisible speck at the origin is that lowest point and the
+ *   print hangs above it, standing up.
+ * spinS: > 0 turns it round once every spinS seconds (a looping animation,
+ *   which keeps playing in AR), so the back comes round too.
  */
 export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, maxCells = 180,
-                          front = null, back = null, edgeRgb = [40, 40, 38], upright = false }) {
+                          front = null, back = null, edgeRgb = [40, 40, 38], upright = false, liftM = 0, spinS = 0 }) {
   const f = Math.max(1, Math.ceil(Math.max(w, h) / maxCells));
   const cw = Math.ceil(w / f), ch = Math.ceil(h / f);
   const cell = widthMm / w * f / 1000;                       // metres per grid cell
@@ -68,13 +73,15 @@ export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, m
     if (!isIn(cx - 1, cy)) wall(X(cx), Z(cy), g(cx, cy), X(cx), Z(cy + 1), g(cx, cy + 1), [-1, 0, 0]);
     if (!isIn(cx + 1, cy)) wall(X(cx + 1), Z(cy + 1), g(cx + 1, cy + 1), X(cx + 1), Z(cy), g(cx + 1, cy), [1, 0, 0]);
   }
-  return pack(prims, { front, back, edgeRgb, upright });
+  if (liftM > 0) upright = true;
+  // the slab's middle (x, z) is the spin axis; its thickness sits off it a little, which is fine
+  return pack(prims, { front, back, edgeRgb, upright, liftM, spinS, halfH: Hm / 2 });
 }
 
 function newPrim() { return { pos: [], nrm: [], uv: [], idx: [] }; }
 
 /** glTF JSON + one binary buffer: three primitives, up to two PNG textures. */
-function pack(prims, { front, back, edgeRgb, upright }) {
+function pack(prims, { front, back, edgeRgb, upright, liftM = 0, spinS = 0, halfH = 0 }) {
   const bin = [], views = [], accessors = [];
   let off = 0;
   const addView = (bytes, target) => {
@@ -87,7 +94,7 @@ function pack(prims, { front, back, edgeRgb, upright }) {
   };
   const addAccessor = (arr, type, comp, target, minmax = false) => {
     const view = addView(arr, target);
-    const n = { VEC3: 3, VEC2: 2, SCALAR: 1 }[type];
+    const n = { VEC4: 4, VEC3: 3, VEC2: 2, SCALAR: 1 }[type];
     const a = { bufferView: view, componentType: comp, count: arr.length / n, type };
     if (minmax) {
       const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -127,11 +134,41 @@ function pack(prims, { front, back, edgeRgb, upright }) {
   }
   // upright: turn +90 degrees about x, so the face (+y) looks along +z (out of the wall)
   // and the picture's top (-z) points up
-  const node = { mesh: 0, ...(upright ? { rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] } : {}) };
+  const meshes = [{ name: "print", primitives }];
+  const nodes = [
+    { name: "turntable", children: [1], ...(liftM > 0 ? { translation: [0, liftM + halfH, 0] } : {}) },
+    { name: "print", mesh: 0, ...(upright ? { rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2] } : {}) },
+  ];
+  const sceneNodes = [0];
+  if (liftM > 0) {
+    // the invisible speck at the floor (a 1 mm triangle, fully transparent)
+    const ghost = materials.push({ name: "anchor", alphaMode: "BLEND", pbrMetallicRoughness: { baseColorFactor: [0, 0, 0, 0] } }) - 1;
+    const t = 0.0005;
+    meshes.push({ name: "anchor", primitives: [{ attributes: {
+      POSITION: addAccessor(new Float32Array([-t, 0, 0, t, 0, 0, 0, 0, -t]), "VEC3", 5126, 34962, true),
+      NORMAL: addAccessor(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), "VEC3", 5126, 34962),
+    }, material: ghost }] });
+    nodes.push({ name: "anchor", mesh: 1 });
+    sceneNodes.push(2);
+  }
+  let animations;
+  if (spinS > 0) {
+    const times = new Float32Array([0, 0.25, 0.5, 0.75, 1].map((k) => k * spinS));
+    const quats = new Float32Array([0, 90, 180, 270, 360].flatMap((d) => {
+      const a = d * Math.PI / 360;                           // half the angle
+      return [0, Math.sin(a), 0, Math.cos(a)];
+    }));
+    const input = addAccessor(times, "SCALAR", 5126);
+    accessors[input].min = [0]; accessors[input].max = [spinS];
+    const output = addAccessor(quats, "VEC4", 5126);
+    animations = [{ name: "spin", samplers: [{ input, output, interpolation: "LINEAR" }],
+                    channels: [{ sampler: 0, target: { node: 0, path: "rotation" } }] }];
+  }
   const json = {
     asset: { version: "2.0", generator: "HueLite" },
-    scene: 0, scenes: [{ nodes: [0] }], nodes: [node],
-    meshes: [{ name: "print", primitives }],
+    scene: 0, scenes: [{ nodes: sceneNodes }], nodes,
+    meshes,
+    ...(animations ? { animations } : {}),
     materials, accessors, bufferViews: views, buffers: [{ byteLength: off }],
     ...(images.length ? { images, textures, samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }] } : {}),
   };
