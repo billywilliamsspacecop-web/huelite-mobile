@@ -51,12 +51,43 @@ export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, c
   }
   const X = (gx) => Math.min(gx * cell, Wm) - Wm / 2;          // model x
   const Z = (gy) => Math.min(gy * cell, Hm) - Hm / 2;          // model z: image top = -z (away)
-  const U = (gx) => Math.min(1, gx * cell / Wm), V = (gy) => Math.min(1, gy * cell / Hm);
   const g = (gx, gy) => vh[gy * GW + gx];
 
-  // top and bottom: shared grid vertices (smooth shading from the relief's slope)
+  // ---- the outline, smoothed: the cell grid makes every curve a staircase, so walk
+  // the boundary and relax each corner toward its neighbours (straight runs stay
+  // straight, steps become the curve they stand for). Top, bottom and walls all use
+  // these positions, so nothing opens up.
+  const NV = GW * (ch + 1);
+  const px = new Float32Array(NV), pz = new Float32Array(NV);
+  for (let gy = 0; gy <= ch; gy++) for (let gx = 0; gx <= cw; gx++) { px[gy * GW + gx] = X(gx); pz[gy * GW + gx] = Z(gy); }
+  const walls = [];                                    // [a, b, normal]: from a to b, outside on the right
+  const nb = new Map();                                // boundary vertex -> its boundary neighbours
+  const link = (a, b) => { (nb.get(a) || nb.set(a, []).get(a)).push(b); (nb.get(b) || nb.set(b, []).get(b)).push(a); };
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    if (!inside[cy * cw + cx]) continue;
+    const a = cy * GW + cx, b = a + 1, c = a + GW + 1, d = a + GW;   // (cx,cy) (cx+1,cy) (cx+1,cy+1) (cx,cy+1)
+    if (!isIn(cx, cy - 1)) { walls.push([b, a, [0, 0, -1]]); link(a, b); }
+    if (!isIn(cx, cy + 1)) { walls.push([d, c, [0, 0, 1]]); link(c, d); }
+    if (!isIn(cx - 1, cy)) { walls.push([a, d, [-1, 0, 0]]); link(a, d); }
+    if (!isIn(cx + 1, cy)) { walls.push([c, b, [1, 0, 0]]); link(b, c); }
+  }
+  const edge = new Uint8Array(NV);
+  for (const k of nb.keys()) edge[k] = 1;
+  for (let it = 0; it < 12; it++) {
+    const nx = px.slice(), nz = pz.slice();
+    for (const [k, list] of nb) {
+      if (list.length !== 2) continue;                 // a pinch point: leave it
+      const [m, n] = list;
+      nx[k] = 0.5 * px[k] + 0.25 * (px[m] + px[n]);
+      nz[k] = 0.5 * pz[k] + 0.25 * (pz[m] + pz[n]);
+    }
+    px.set(nx); pz.set(nz);
+  }
+  const U = (k) => Math.min(1, Math.max(0, (px[k] + Wm / 2) / Wm)), V = (k) => Math.min(1, Math.max(0, (pz[k] + Hm / 2) / Hm));
+
+  // top: shared grid vertices (smooth shading from the relief's slope)
   const prims = { top: newPrim(), bottom: newPrim(), side: newPrim() };
-  const topIdx = new Int32Array(GW * (ch + 1)).fill(-1);
+  const topIdx = new Int32Array(NV).fill(-1);
   for (let gy = 0; gy <= ch; gy++) for (let gx = 0; gx <= cw; gx++) {
     const k = gy * GW + gx;
     if (!used[k]) continue;
@@ -67,41 +98,49 @@ export function makeGlb({ heights, w, h, mask = null, widthMm, layerH, baseMm, c
     const len = Math.hypot(dx, 1, dz);
     const t = prims.top;
     topIdx[k] = t.pos.length / 3;
-    t.pos.push(X(gx), g(gx, gy), Z(gy)); t.nrm.push(-dx / len, 1 / len, -dz / len); t.uv.push(U(gx), V(gy));
+    t.pos.push(px[k], g(gx, gy), pz[k]); t.nrm.push(-dx / len, 1 / len, -dz / len); t.uv.push(U(k), V(k));
   }
-  // the underside is flat: one strip per run of inside cells in a row (its art is
-  // mirrored left to right, as when turned over)
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
+    if (!inside[cy * cw + cx]) continue;
+    const a = cy * GW + cx, b = a + 1, c = a + GW + 1, d = a + GW;
+    // seen from +y: d c b a runs counter-clockwise
+    prims.top.idx.push(topIdx[d], topIdx[c], topIdx[b], topIdx[d], topIdx[b], topIdx[a]);
+  }
+
+  // the underside is flat: one strip per run of plain cells in a row, single cells
+  // along the outline (they follow the smoothed edge). Its art is mirrored left to
+  // right, as when turned over.
+  const bot = prims.bottom;
+  const quadB = (ks) => {
+    const o = bot.pos.length / 3;
+    for (const k of ks) { bot.pos.push(px[k], 0, pz[k]); bot.nrm.push(0, -1, 0); bot.uv.push(1 - U(k), V(k)); }
+    bot.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  };
+  const atEdge = (cx, cy) => { const a = cy * GW + cx; return edge[a] || edge[a + 1] || edge[a + GW] || edge[a + GW + 1]; };
   for (let cy = 0; cy < ch; cy++) {
     for (let cx = 0; cx < cw;) {
       if (!inside[cy * cw + cx]) { cx++; continue; }
+      if (atEdge(cx, cy)) { const a = cy * GW + cx; quadB([a, a + 1, a + GW + 1, a + GW]); cx++; continue; }
       const c0 = cx;
-      while (cx < cw && inside[cy * cw + cx]) cx++;
-      const p = prims.bottom, o = p.pos.length / 3;
-      for (const [gx, gy] of [[c0, cy], [cx, cy], [cx, cy + 1], [c0, cy + 1]]) {
-        p.pos.push(X(gx), 0, Z(gy)); p.nrm.push(0, -1, 0); p.uv.push(1 - U(gx), V(gy));
-      }
-      p.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      while (cx < cw && inside[cy * cw + cx] && !atEdge(cx, cy)) cx++;
+      quadB([cy * GW + c0, cy * GW + cx, (cy + 1) * GW + cx, (cy + 1) * GW + c0]);
     }
   }
+
+  // the walls: the smoothed outline, textured with the layers
   const zTex = zMaxMm > 0 ? zMaxMm / 1000 : 0;
   const sideV = (y) => (zTex ? 1 - Math.min(1, y / zTex) : 0);
-  const wall = (ax, az, ay, bx, bz, by, n) => {
+  for (const [a, b, n0] of walls) {
+    // the normal from the smoothed edge: outward, flat in y
+    const ex = px[b] - px[a], ez = pz[b] - pz[a], el = Math.hypot(ex, ez) || 1;
+    let n = [ez / el, 0, -ex / el];
+    if (n[0] * n0[0] + n[2] * n0[2] < 0) n = [-n[0], 0, -n[2]];
     const p = prims.side, o = p.pos.length / 3;
-    for (const [x, y, z, u] of [[ax, 0, az, 0], [bx, 0, bz, 1], [bx, by, bz, 1], [ax, ay, az, 0]]) {
+    const ya = vh[a], yb = vh[b];
+    for (const [x, y, z, u] of [[px[a], 0, pz[a], 0], [px[b], 0, pz[b], 1], [px[b], yb, pz[b], 1], [px[a], ya, pz[a], 0]]) {
       p.pos.push(x, y, z); p.nrm.push(...n); p.uv.push(u, sideV(y));
     }
     p.idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  };
-  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++) {
-    if (!inside[cy * cw + cx]) continue;
-    const a = cy * GW + cx, b = a + 1, c = a + GW + 1, d = a + GW;   // (cx,cy) (cx+1,cy) (cx+1,cy+1) (cx,cy+1)
-    // top, seen from +y: d c b a runs counter-clockwise
-    prims.top.idx.push(topIdx[d], topIdx[c], topIdx[b], topIdx[d], topIdx[b], topIdx[a]);
-    // walls where the neighbour is outside
-    if (!isIn(cx, cy - 1)) wall(X(cx + 1), Z(cy), g(cx + 1, cy), X(cx), Z(cy), g(cx, cy), [0, 0, -1]);
-    if (!isIn(cx, cy + 1)) wall(X(cx), Z(cy + 1), g(cx, cy + 1), X(cx + 1), Z(cy + 1), g(cx + 1, cy + 1), [0, 0, 1]);
-    if (!isIn(cx - 1, cy)) wall(X(cx), Z(cy), g(cx, cy), X(cx), Z(cy + 1), g(cx, cy + 1), [-1, 0, 0]);
-    if (!isIn(cx + 1, cy)) wall(X(cx + 1), Z(cy + 1), g(cx + 1, cy + 1), X(cx + 1), Z(cy), g(cx + 1, cy), [1, 0, 0]);
   }
   // the export's traced parts, in glTF axes: (x, y, z) mm -> (x, z, -y) m
   const extras = [];
