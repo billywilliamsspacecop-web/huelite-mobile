@@ -10,6 +10,7 @@ export const VERSIONS = [
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "No more \"update ready\" card right after an update already loaded",
       "AR: smooth outlines and round corners (the edge no longer stair-steps)",
       "AR in high detail: the real export shape (0.4 mm), relief lighting, filament layers on the edges, raised branding",
       "AR from the projects shelf: ‹ prev / next › walks through your prints in the room; 45° angle in AR",

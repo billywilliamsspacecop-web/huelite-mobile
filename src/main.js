@@ -3795,13 +3795,18 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
   // The first time a worker takes over (first install) is not an update; any
   // change of worker after that is.
   let controlled = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (controlled) {
-      updateWaiting = true;
-      document.querySelector(".upd-tile")?.classList.add("found");
-      showUpdateBar();
-    }
+  navigator.serviceWorker.addEventListener("controllerchange", async () => {
+    const was = controlled;
     controlled = true;
+    if (!was) return;
+    // The page itself comes from the network first, so after a deploy this page
+    // is often already the new build and the worker catching up is the same one.
+    // The new worker's cache holds only its own build's files (old caches are
+    // gone by now): if this running script is in it, there's nothing to install.
+    try { if (await caches.match(import.meta.url, { ignoreVary: true })) return; } catch { /* no cache API: ask */ }
+    updateWaiting = true;
+    document.querySelector(".upd-tile")?.classList.add("found");
+    showUpdateBar();
   });
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("./sw.js").then((reg) => {
