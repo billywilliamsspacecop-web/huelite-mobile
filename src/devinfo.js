@@ -10,6 +10,7 @@ export const VERSIONS = [
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "Projects: duplicate, and \"use another project's settings\"; Prep: swap the photo and keep the settings",
       "AR: your hand in front hides the print (depth sensing), and a soft shadow on the surface below",
       "No more \"update ready\" card right after an update already loaded",
       "AR: smooth outlines and round corners (the edge no longer stair-steps)",

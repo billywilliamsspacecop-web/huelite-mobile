@@ -292,3 +292,25 @@ export function setStatus(stage, value) {
     for (const s of STAGES.slice(i + 1)) app.project.status[s] = PENDING;
   }
 }
+
+/** Copy one project's settings onto another (both project.json objects, `to`
+ *  changed in place): everything in Solve, Back and Export, and Prep's size,
+ *  corners, adjustments and outline tuning. What belongs to `to`'s own photo
+ *  stays: its crop, rotation, flip, focus areas, lasso cuts, and a
+ *  transparent-PNG outline. Every stage is left to redo. */
+export function copySettings(from, to) {
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const f = from.prep, t = to.prep;
+  Object.assign(t, {
+    output_px: clone(f.output_px), physical_width_mm: f.physical_width_mm, preset: f.preset, tiled: f.tiled,
+    corner_radius_mm: f.corner_radius_mm, adjustments: clone(f.adjustments),
+  });
+  const keepAlpha = t.shape.mode === "alpha";
+  t.shape = { ...clone(f.shape), cuts: t.shape.cuts || [] };
+  if (keepAlpha || t.shape.mode === "alpha") t.shape.mode = keepAlpha ? "alpha" : "rect";
+  to.solve = clone(from.solve);
+  const last = to.export?.last_export ?? null;
+  to.export = { ...clone(from.export), last_export: last };
+  for (const k of Object.keys(to.status)) to.status[k] = PENDING;
+  return to;
+}

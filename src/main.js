@@ -15,7 +15,7 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid } from "./state.js";
+import { uuid, copySettings } from "./state.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -298,7 +298,44 @@ async function startFromFile(e) {
 const picker = h("input", { type: "file", accept: "image/*", hidden: true, onchange: startFromFile });
 const cameraPicker = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: startFromFile });
 const filePicker = h("input", { type: "file", hidden: true, onchange: startFromFile });
-document.body.append(picker, cameraPicker, filePicker);
+/** Swap this project's photo and keep its settings: the new photo is cropped
+ *  afresh (the size preset keeps its shape), and every stage is redone. */
+async function swapPhoto(e) {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file || !app.project) return;
+  try {
+    const bmp = await loadPhoto(file);
+    app.sourceBitmap?.close?.();
+    app.sourceBitmap = bmp;
+    app.sourceFile = file;
+    app.sourceHasAlpha = await sourceHasAlpha(bmp);
+    const d = app.project, p = d.prep;
+    d.source = { filename: file.name, width_px: bmp.width, height_px: bmp.height };
+    Object.assign(p, { crop: null, rotate_deg: 0, flip_h: false, focal_regions: [] });
+    p.shape.cuts = [];
+    if (p.shape.mode === "alpha" && !app.sourceHasAlpha) p.shape.mode = "rect";
+    else if (app.sourceHasAlpha) p.shape.mode = "alpha";
+    for (const k of Object.keys(d.status)) d.status[k] = PENDING;
+    app.prepped = app.proxy = app.solved = null;
+    app.reach = 0;
+    lastFiles = [];
+    prepView = "crop";
+    preSuggest = null;
+    await store.putFile(d.id, "source", file);
+    await Promise.all(["prepped", "solved", "face", "backface", "side"].map((n) => store.deleteFile(d.id, n)));
+    facesMade.delete(d.id);
+    await persistNow(await thumbBlob(bmp));
+    toast("new photo in, settings kept: crop it, then next", 2400);
+    go("prep");
+    render();
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't open that photo");
+  }
+}
+const swapPicker = h("input", { type: "file", accept: "image/*", hidden: true, onchange: swapPhoto });
+document.body.append(picker, cameraPicker, filePicker, swapPicker);
 
 /** New project: the "new" page, with the gallery opened straight away (still
  *  inside the tap, which a browser requires before it opens a picker). */
@@ -1223,7 +1260,10 @@ function renderPrep(screen, action) {
   );
 
   action.append(
-    h("button", { class: "btn ghost", onclick: () => picker.click() }, "new photo"),
+    h("button", { class: "btn ghost", onclick: () => actionSheet({ title: "new photo", actions: [
+      ["swap the photo, keep these settings", "same colours, size, thickness, back and branding: crop it again, then solve", () => swapPicker.click()],
+      ["start a new project", "a fresh project with your default settings", () => picker.click()],
+    ] }) }, "new photo"),
     h("button", { class: "btn primary", onclick: () => commitPrep() }, "next: solve  →"),
   );
 }
@@ -1552,6 +1592,21 @@ function menuShelf(screen) {
 }
 
 /** The long-press / ⋯ sheet for one project. */
+/** A full copy of a saved project: its record and every stored file, under a new id. */
+async function duplicateProject(rec) {
+  const d = sanitizeProject(rec.data);
+  const copy = { ...JSON.parse(JSON.stringify(d)), id: uuid(), name: `${d.name} copy`.slice(0, 120),
+                 created: new Date().toISOString().slice(0, 19), modified: new Date().toISOString().slice(0, 19) };
+  for (const n of ["source", "prepped", "solved", "side", "face", "backface"]) {
+    const f = await store.getFile(rec.id, n);
+    if (f != null) await store.putFile(copy.id, n, f);
+  }
+  await store.saveProject(copy, rec.thumb ?? null);
+  setPref("shelfAt", copy.id);
+  toast(`made "${copy.name}"`, 2200);
+  render();
+}
+
 function projectActions(rec, folders) {
   if (!rec) return;
   actionSheet({ title: rec.data.name, actions: [
@@ -1566,6 +1621,24 @@ function projectActions(rec, folders) {
     ["move to a folder", rec.data.group ? `now in ${rec.data.group.replaceAll("/", " › ")}` : null, () => folderSheet({
       title: rec.data.name, folders, current: rec.data.group,
       onPick: async (g) => { await store.setGroup(rec.id, g); render(); } })],
+    ["duplicate", "a copy with everything: photo, settings, progress", () => duplicateProject(rec)],
+    ["use another project's settings", "colours, layers, thickness, back, branding: keeps this photo and crop", async () => {
+      const others = (await store.listProjects()).filter((r) => r.id !== rec.id);
+      if (!others.length) return toast("no other projects to copy from");
+      actionSheet({ title: `settings for "${rec.data.name}" from…`, actions: others.map((o) => {
+        const d = sanitizeProject(o.data);
+        return [d.name, `${printSize(d).label} · ${(o.modified || "").slice(0, 10)}`, async () => {
+          if (!confirm(`Copy all of "${d.name}"'s settings onto "${rec.data.name}"?\n\nIts photo and crop stay. Every stage is then redone from Prep.`)) return;
+          const to = copySettings(d, sanitizeProject(rec.data));
+          to.modified = new Date().toISOString().slice(0, 19);
+          await store.saveProject(to);
+          await Promise.all(["prepped", "solved", "face", "backface", "side"].map((n) => store.deleteFile(rec.id, n)));
+          facesMade.delete(rec.id);
+          toast(`settings copied from "${d.name}"`, 2200);
+          openProject(rec.id);
+        }];
+      }) });
+    }],
     ["save as .zip", "to move it to the Mac or another phone", () => exportProjectZip(rec.id)],
     ["delete", "from this phone, for good", async () => {
       if (!confirm(`Delete "${rec.data.name}" from this phone? This can't be undone.`)) return;
