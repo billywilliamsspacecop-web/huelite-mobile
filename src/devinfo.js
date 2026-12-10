@@ -9,6 +9,7 @@ export const VERSIONS = [
   {
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "Orders: \"Send to HueLite\" on the site's orders page opens the print here with its size and back set",
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
       "Projects: duplicate, and \"use another project's settings\"; Prep: swap the photo and keep the settings",
       "AR: your hand in front hides the print (depth sensing), and a soft shadow on the surface below",

@@ -1,6 +1,7 @@
 import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
          joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES, WORK_STAGES,
-         STAGES } from "./state.js";
+         STAGES, folderPath } from "./state.js";
+import { backWords, listenForSite, projectSetup } from "./orders.js";
 import { ASPECTS, createCropper, loadPhoto } from "./crop.js";
 import * as shape from "./engine/shape.js";
 import * as solve from "./engine/solve.js";
@@ -266,30 +267,41 @@ async function startFromFile(e) {
       return;
     }
     try {
-      const bmp = await loadPhoto(file);
-      app.sourceBitmap?.close?.();
-      app.sourceBitmap = bmp;
-      app.sourceHasAlpha = await sourceHasAlpha(bmp);
-      const name = (file.name || "photo").replace(/\.[^.]+$/, "");
-      app.project = defaultData(name);
-      app.reach = 0;
-      applyNewDefaults(app.project);
-      app.project.source = { filename: file.name, width_px: bmp.width, height_px: bmp.height };
-      // a transparent PNG almost always means "cut it out"
-      if (app.sourceHasAlpha) app.project.prep.shape.mode = "alpha";
-      app.prepped = app.proxy = app.solved = null;
-      app.sourceFile = file;
-      lastFiles = [];
-      aspectKey = "free";
-      prepView = "crop";
-      preSuggest = null;
-      go("prep");
-      await store.putFile(app.project.id, "source", file);
-      await persistNow(await thumbBlob(bmp));
+      await openPhoto(file);
     } catch (err) {
       console.error(err);
       toast("Couldn't open that photo");
     }
+}
+/** Start a project from a photo file. setup(bmp), for an order: name, folder, size and back (orders.js). */
+async function openPhoto(file, setup = null) {
+  const bmp = await loadPhoto(file);
+  app.sourceBitmap?.close?.();
+  app.sourceBitmap = bmp;
+  app.sourceHasAlpha = await sourceHasAlpha(bmp);
+  const name = (file.name || "photo").replace(/\.[^.]+$/, "");
+  app.project = defaultData(name);
+  app.reach = 0;
+  applyNewDefaults(app.project);
+  app.project.source = { filename: file.name, width_px: bmp.width, height_px: bmp.height };
+  if (setup) {
+    const s = setup(bmp), d = app.project;
+    d.name = s.name;
+    d.group = folderPath(s.folder);
+    Object.assign(d.prep, s.prep);
+    Object.assign(d.export.back, s.back);
+  }
+  // a transparent PNG almost always means "cut it out"
+  if (app.sourceHasAlpha) app.project.prep.shape.mode = "alpha";
+  app.prepped = app.proxy = app.solved = null;
+  app.sourceFile = file;
+  lastFiles = [];
+  aspectKey = "free";
+  prepView = "crop";
+  preSuggest = null;
+  go("prep");
+  await store.putFile(app.project.id, "source", file);
+  await persistNow(await thumbBlob(bmp));
 }
 // Three ways in. "image/*" opens the phone's photo gallery (Android's photo
 // picker, iOS's library); capture opens the camera; no accept at all opens the
@@ -3816,6 +3828,21 @@ document.addEventListener("pointerup", enterFull, true);
 applyHints();
 
 render();
+
+// a print sent from the site's orders page (orders.js): start its project, or open it if it is already here
+listenForSite(async ({ order, item, filename, photo }) => {
+  try {
+    const rec = (await store.listProjects()).find((x) => x.data?.source?.filename === filename);
+    if (app.project) await closeProject();
+    if (rec) { await openProject(rec.id); return toast(`#${order.number}: already here, opened it`, 2600); }
+    await busy("opening the order", () => openPhoto(new File([photo], filename, { type: photo.type || "image/jpeg" }),
+      (bmp) => projectSetup(order, item, bmp.width, bmp.height)), { quiet: true });
+    toast(`#${order.number}: ${backWords(item)}`, 3200);
+  } catch (err) {
+    console.error(err);
+    toast(`couldn't open that order: ${err.message}`);
+  }
+});
 // back to where the page was before a reload that asked for it (AR's "try again")
 try {
   const re = JSON.parse(sessionStorage.getItem("huelite.reopen") || "null");

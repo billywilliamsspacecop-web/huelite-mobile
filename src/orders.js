@@ -1,0 +1,61 @@
+// Orders sent from the Print-Brick site (2026-12-10). Andrew's rule: the site sends an order to HueLite; HueLite
+// never goes to the site for one. On the site's /admin page, "Send to HueLite" opens HueLite with #receive and
+// hands over the photo and the print's size and back by postMessage. HueLite needs no password and fetches nothing.
+
+// Only these pages may hand HueLite a print. A HueLite running on this computer (npm run dev) also takes one
+// from a site running on this computer.
+const SITE_ORIGINS = ["https://printbrick3d.com", "https://www.printbrick3d.com"];
+const fromSite = (origin) => SITE_ORIGINS.includes(origin) ||
+  (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin));
+
+// The site's back keys → the line-art design HueLite starts from: the same example the site previews
+// (BACKS in printbricks-site-starter/src/pb.js). "topo" is the built-in back; "pick" means Bryce chooses.
+export const BACK_DESIGN = {
+  printer: "nozzle", animals: "owl", sealife: "octopus", geometry: "flower",
+  nordic: "runes", tech: "chip", weather: "snow", city: "skyline", faith: "wheat",
+};
+const PRESET = { brick: { key: "brick", w: 75 }, keepsake: { key: "block", w: 150 }, 200: { key: "signature", w: 200 } };
+
+/** Take prints the site sends: onPrint({ order: { number, name }, item, filename, photo: Blob }).
+ *  The site waits for "ready" before it sends; ready carries nothing, so it may go to any opener. */
+export function listenForSite(onPrint) {
+  addEventListener("message", (e) => {
+    const d = e.data;
+    if (!fromSite(e.origin) || d?.type !== "pb-print" || !(d.photo instanceof Blob) || !d.item || !d.order) return;
+    e.source?.postMessage({ type: "huelite-got" }, e.origin);
+    onPrint(d);
+  });
+  const ready = () => {
+    if (!location.hash.startsWith("#receive")) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    window.opener?.postMessage({ type: "huelite-ready" }, "*");
+  };
+  addEventListener("hashchange", ready);   // the site reuses one HueLite tab: a new #receive-<time> each send
+  ready();
+}
+
+/** Project settings for one print. width/height: the photo's, in pixels.
+ *  The name prints on the back as the title, so it is only the customer's name (Bryce changes it on the Back
+ *  stage, as before); the order number goes in the folder, Orders/#1005 Alex.
+ *  The Brick crops to its fixed shape; the Block and Signature print the whole photo (long side = the size),
+ *  as the site sells them, so their crop starts as the whole photo. */
+export function projectSetup(order, it, width, height) {
+  const pre = PRESET[it.size] || PRESET[200];
+  let prep;
+  if (pre.key === "brick") prep = { preset: "brick", physical_width_mm: pre.w };
+  else {
+    const m = /^(\d+)\s*×\s*(\d+)/.exec(it.dims || "");
+    const w = m ? +m[1] : pre.w, square = !m || m[1] === m[2];
+    prep = { preset: square ? pre.key : "custom", physical_width_mm: w, crop: [0, 0, width, height] };
+  }
+  const design = BACK_DESIGN[it.back];
+  return {
+    name: order.name || `order ${order.number}`,
+    folder: `Orders/#${order.number} ${order.name}`.replace(/\s+/g, " ").trim(),
+    prep,
+    back: design ? { pattern: "design", design } : { pattern: "topo", design: "" },
+  };
+}
+
+/** What a print's back is, in words, for the toast. */
+export const backWords = (it) => it.back === "pick" ? "We pick: you choose the back" : `${it.back_name || "Topography"} back`;
