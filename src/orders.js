@@ -4,6 +4,8 @@
 
 import { SIZE_PRESETS, presetSize } from "./state.js";
 
+const MAX_PHOTO_BYTES = 80 * 1024 * 1024;
+
 // Only these pages may hand HueLite a print. A HueLite running on this computer (npm run dev) also takes one
 // from a site running on this computer.
 const SITE_ORIGINS = ["https://printbrick3d.com", "https://www.printbrick3d.com"];
@@ -24,13 +26,16 @@ export function listenForSite(onPrint) {
   addEventListener("message", (e) => {
     const d = e.data;
     if (!fromSite(e.origin) || d?.type !== "pb-print" || !(d.photo instanceof Blob) || !d.item || !d.order) return;
+    if (d.photo.size > MAX_PHOTO_BYTES) return;     // a photo this big would only freeze the phone
     e.source?.postMessage({ type: "huelite-got" }, e.origin);
     onPrint(d);
   });
   const ready = () => {
     if (!location.hash.startsWith("#receive")) return;
     history.replaceState(null, "", location.pathname + location.search);
-    window.opener?.postMessage({ type: "huelite-ready" }, "*");
+    // only the site (or a local dev site) hears it, though it carries nothing
+    for (const o of SITE_ORIGINS) { try { window.opener?.postMessage({ type: "huelite-ready" }, o); } catch { /* not that origin */ } }
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) window.opener?.postMessage({ type: "huelite-ready" }, "*");
   };
   addEventListener("hashchange", ready);   // the site reuses one HueLite tab: a new #receive-<time> each send
   ready();

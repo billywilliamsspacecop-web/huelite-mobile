@@ -557,3 +557,12 @@ traced part (mesh.openEdges) and says so if one ever isn't sealed.
 - The crop is stored as `[x, y, w, h]` in oriented (post-rotate/flip) pixels, like `prep.crop`.
 - The shape is cut from the plain crop before any adjustments, like the desktop, so a
   painting preset can't move the edge of the print.
+
+
+## Security and privacy
+
+- Nothing leaves the phone: HueLite has no account, server, analytics or third-party scripts, and makes no network requests of its own (the service worker only caches its own files). Photos and projects live in the browser's storage and are shared only when you export or zip them.
+- The built app carries a Content-Security-Policy (vite.config.js) so the page can only run and load its own files; user data is only ever put on screen as text, never as HTML.
+- Imported project zips are bounded (inflated size cap) and their file names are never used as paths. Project files are passed through `sanitizeProject` first.
+- The one entry point for other sites is the orders hand-off (src/orders.js): it accepts messages only from printbrick3d.com (or a local dev site), caps the photo size, and replies only to those origins.
+- The repo is public and holds no photos, backups or keys (RefPhotos/, Phone-Exports/ and backups are git-ignored; checked through the whole history).

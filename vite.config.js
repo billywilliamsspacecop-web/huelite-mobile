@@ -62,6 +62,25 @@ self.addEventListener("fetch", (e) => {
   };
 }
 
+// A Content-Security-Policy for the built app (GitHub Pages can't send headers, so a meta tag):
+// the page may only run and load its own files. HueLite fetches nothing from anywhere else, so
+// nothing it needs is blocked, and anything injected by mistake or from outside is. Styles keep
+// 'unsafe-inline' (the UI sets style attributes); blob:/data: are for photos, models and downloads.
+const CSP = [
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:", "media-src 'self' blob:", "font-src 'self' data:",
+  "connect-src 'self' blob: data:", "worker-src 'self' blob:", "manifest-src 'self'",
+  "object-src 'none'", "frame-src 'none'", "base-uri 'self'", "form-action 'none'",
+].join("; ");
+function securityHeaders() {
+  return {
+    name: "huelite-security-meta",
+    apply: "build",
+    transformIndexHtml: (html) => html.replace('<meta charset="UTF-8" />',
+      `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />\n    <meta name="referrer" content="no-referrer" />`),
+  };
+}
+
 // Relative base so the built files load from Capacitor's local file server,
 // from a GitHub Pages sub-path, or from any static host.
 const BUILD = new Date().toISOString().slice(0, 16).replace("T", " ") + "Z";
@@ -70,5 +89,5 @@ export default defineConfig({
   base: "./",
   build: { target: "es2020", outDir: "dist" },
   define: { __BUILD__: JSON.stringify(BUILD) },
-  plugins: [offlineWorker()],
+  plugins: [offlineWorker(), securityHeaders()],
 });

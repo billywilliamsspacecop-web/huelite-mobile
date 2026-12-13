@@ -11,6 +11,7 @@ export const VERSIONS = [
     changes: [
       "Orders: \"Send to HueLite\" on the site's orders page opens the print here with its size and back set",
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "Bug check, security and privacy pass: a Content-Security-Policy (the page can only run and load its own files), a tighter hand-off with the site's orders page, and Export shows one big preview with tabs on square screens",
       "The Brick is a 75 × 115 mm picture plus its 7 mm border (89 × 129 mm in all); new prints start at 2.5 mm thinnest, 4 mm total",
       "Project tools in one menu (Prep: project ▾, Projects: ⋯): replace the picture, duplicate, import settings from…, send settings to…",
       "Copied settings now include everything but the picture, and the colours stay exactly as copied (no re-fitting)",

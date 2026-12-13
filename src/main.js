@@ -614,12 +614,13 @@ async function closeProject() {
 /** Stacked (preview over controls) on narrow/tall screens; side by side when
  *  the screen is square-ish or landscape; two previews at once when there is
  *  height to spare; a slim frame when the screen is short (phone on its side). */
-const layout = { side: false, dual: false, short: false };
+const layout = { side: false, dual: false, short: false, tall: false };
 
 function measureLayout() {
   const w = window.innerWidth, hh = window.innerHeight, ratio = w / Math.max(1, hh);
   const side = w >= 560 && ratio >= 0.85;
-  return { side, dual: side && hh >= 780, short: hh < 520 };
+  // tall: room for three previews at once on Export (each would otherwise be a thumbnail on a square screen)
+  return { side, dual: side && hh >= 780, short: hh < 520, tall: side && hh >= 1000 };
 }
 
 function applyLayout(next) {
@@ -641,7 +642,7 @@ function onResize() {
     // now would throw away the 3D viewer and end the AR session. Catch up when AR ends.
     if (arBusy) return;
     const next = measureLayout();
-    const rebuild = next.side !== layout.side || next.dual !== layout.dual || next.short !== layout.short;
+    const rebuild = next.side !== layout.side || next.dual !== layout.dual || next.short !== layout.short || next.tall !== layout.tall;
     const keep = root.querySelector(".pane.ctrl")?.scrollTop || 0;
     applyLayout(next);
     if (rebuild) {
@@ -1525,7 +1526,8 @@ async function arModelFor(rec) {
   });
 }
 
-if (import.meta.env.DEV) window.__arModelFor = arModelFor;     // the test harness builds a library model directly
+if (import.meta.env.DEV) window.__arModelFor = arModelFor;
+if (import.meta.env.DEV) Object.assign(window, { __hl: { go: (st) => go(st), menuGo: (pg) => menuGo(pg), closeProject: () => closeProject(), openProject: (id) => openProject(id), render: () => render(), app } });     // the test harness builds a library model directly
 
 async function shelfAR(startId, recs) {
   if (!recs.length) return;
@@ -3571,18 +3573,16 @@ function renderExport(screen, action) {
 
   // both previews when there is height for them, otherwise one at a time
   const showExport = () => {
-    top.hidden = !layout.dual && exportView !== "top";
-    oblique.hidden = !layout.dual && exportView !== "angle";
-    backCanvas.hidden = !layout.dual && exportView !== "back";
+    top.hidden = !layout.tall && exportView !== "top";
+    oblique.hidden = !layout.tall && exportView !== "angle";
+    backCanvas.hidden = !layout.tall && exportView !== "back";
   };
   const viewEls = { top, angle: oblique, back: backCanvas };
   const exportChips = chipGroup([{ key: "top", label: "top down" }, { key: "angle", label: "angle" }, { key: "back", label: "back" }],
     exportView, (k) => { exportView = k; showExport(); pulse(viewEls[k]); });
-  const refreshChips = () => exportChips.querySelectorAll(".chip").forEach((c, i) =>
-    c.classList.toggle("on", ["top", "angle", "back"][i] === exportView));
   showExport();
   screen.append(
-    layout.dual
+    layout.tall
       ? pane("view", frame("top down", top), frame("~30° from the plate", oblique),
           frame("back, turned over", backCanvas), h("div", { class: "below-view" }, h("div", { class: "look-row" }, lookBtn, splitBtn), stats, warn))
       : pane("view", h("div", { class: "view-bar" }, exportChips, bigButton()),
