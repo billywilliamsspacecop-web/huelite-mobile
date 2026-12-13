@@ -2,6 +2,8 @@
 // never goes to the site for one. On the site's /admin page, "Send to HueLite" opens HueLite with #receive and
 // hands over the photo and the print's size and back by postMessage. HueLite needs no password and fetches nothing.
 
+import { SIZE_PRESETS, presetSize } from "./state.js";
+
 // Only these pages may hand HueLite a print. A HueLite running on this computer (npm run dev) also takes one
 // from a site running on this computer.
 const SITE_ORIGINS = ["https://printbrick3d.com", "https://www.printbrick3d.com"];
@@ -42,7 +44,8 @@ export function listenForSite(onPrint) {
 export function projectSetup(order, it, width, height) {
   const pre = PRESET[it.size] || PRESET[200];
   let prep;
-  if (pre.key === "brick") prep = { preset: "brick", physical_width_mm: pre.w };
+  // the Brick's picture is 75 x 115 inside its border, so the print is a little bigger (state.presetSize)
+  if (pre.key === "brick") prep = { preset: "brick", physical_width_mm: presetSize(SIZE_PRESETS.find((x) => x.key === "brick")).w };
   else {
     const m = /^(\d+)\s*×\s*(\d+)/.exec(it.dims || "");
     const w = m ? +m[1] : pre.w, square = !m || m[1] === m[2];
