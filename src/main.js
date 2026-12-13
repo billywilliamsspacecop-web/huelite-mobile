@@ -16,7 +16,7 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid, copySettings } from "./state.js";
+import { uuid, copySettings, presetSize } from "./state.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -57,6 +57,7 @@ let preSuggest = null;        // adjustments before the last "suggest", for undo
 let lassoTool = "cut";        // cut | back | only
 let solveShaded = false;      // relief lighting on the top-down print (off = flat, exact colours)
 let exportView = "top";
+let studioLook = false;        // export: flat filament colours, as Bambu Studio draws them (not the see-through blend)
 let splitPieces = false;
 let arBusy = false;
 let arTriedOnce = false;       // an AR start failed on this page: model-viewer won't offer it again until a reload            // AR starting or on: full screen keeps out of its way       // export: a big print's pieces pulled apart in the previews       // top | angle | back, when the preview pane is too small for all
@@ -251,7 +252,7 @@ function applyNewDefaults(d) {
   try { nd = JSON.parse(pref("newDefaults", "{}")) || {}; } catch { /* keep the built-in defaults */ }
   const pre = SIZE_PRESETS.find((x) => x.key === nd.preset);
   if (nd.preset === "custom") d.prep.preset = "custom";
-  else if (pre) { d.prep.preset = pre.key; d.prep.physical_width_mm = pre.w; }
+  else if (pre) { d.prep.preset = pre.key; d.prep.physical_width_mm = presetSize(pre).w; }
   if ([0, 3, 6].includes(nd.corners)) d.prep.corner_radius_mm = nd.corners;
   if (typeof nd.brand === "boolean") d.export.brand.enabled = nd.brand;
 }
@@ -315,8 +316,12 @@ const filePicker = h("input", { type: "file", hidden: true, onchange: startFromF
 async function swapPhoto(e) {
   const file = e.target.files?.[0];
   e.target.value = "";
-  if (!file || !app.project) return;
+  const want = pendingSwap;
+  pendingSwap = null;
+  if (!file) return;
   try {
+    if (want && app.project?.id !== want) await openProject(want);     // from the projects shelf
+    if (!app.project) return;
     const bmp = await loadPhoto(file);
     app.sourceBitmap?.close?.();
     app.sourceBitmap = bmp;
@@ -995,7 +1000,7 @@ function renderPrep(screen, action) {
     });
     const pre = SIZE_PRESETS.find((x) => x.key === p.preset);
     const a = ASPECTS.find((x) => x.key === aspectKey);
-    if (pre) cropper.setAspect(pre.w / pre.h);
+    if (pre) cropper.setAspect(presetSize(pre).w / presetSize(pre).h);
     else if (a?.ratio) cropper.setAspect(a.ratio);
     cropper.setOverlay(painter);
     p.crop = cropper.getCrop();
@@ -1029,7 +1034,8 @@ function renderPrep(screen, action) {
   // ---- size: Print-Brick's three presets fix the crop's shape and the print's width
   const presetRow = () => chipGroup([
     ...SIZE_PRESETS.map((x) => ({ key: x.key, label: h("span", { class: "two-line" }, h("b", {}, x.label.replace(/^The /, "")),
-      h("span", {}, x.tiled ? "big · pieces" : `${x.w} × ${x.h} mm`)), tip: `${x.label}: ${x.w} × ${x.h} mm` })),
+      h("span", {}, x.tiled ? "big · pieces" : `${x.w} × ${x.h} mm${x.frame ? " +" : ""}`)),
+      tip: x.frame ? `${x.label}: a ${x.w} × ${x.h} mm picture, plus a ${x.frame} mm border all round (${presetSize(x).w} × ${presetSize(x).h} mm in all)` : `${x.label}: ${x.w} × ${x.h} mm` })),
     { key: "custom", label: h("span", { class: "two-line" }, h("b", {}, "custom"), h("span", {}, "any size")) },
   ], p.preset, (key) => {
     setPreset(key);
@@ -1042,9 +1048,10 @@ function renderPrep(screen, action) {
       t.total_mm = Math.max(t.total_mm || 0, 4.5);
     }
     if (pre) {
-      p.physical_width_mm = pre.w;
-      if (widthField) widthField.querySelector("input").value = String(pre.w);
-      cropper?.setAspect(pre.w / pre.h);
+      const whole = presetSize(pre);
+      p.physical_width_mm = whole.w;
+      if (widthField) widthField.querySelector("input").value = String(whole.w);
+      cropper?.setAspect(whole.w / whole.h);
       const fresh = aspectChips(); aspectRow.replaceWith(fresh); aspectRow = fresh;
     }
     if (p.crop) updateReadout(p.crop);
@@ -1272,10 +1279,8 @@ function renderPrep(screen, action) {
   );
 
   action.append(
-    h("button", { class: "btn ghost", onclick: () => actionSheet({ title: "new photo", actions: [
-      ["swap the photo, keep these settings", "same colours, size, thickness, back and branding: crop it again, then solve", () => swapPicker.click()],
-      ["start a new project", "a fresh project with your default settings", () => picker.click()],
-    ] }) }, "new photo"),
+    h("button", { class: "btn ghost", onclick: () => projectToolsSheet(app.project.id, app.project.name, {
+      extra: [["start a new project", "a fresh project with your default settings", () => picker.click()]] }) }, "project ▾"),
     h("button", { class: "btn primary", onclick: () => commitPrep() }, "next: solve  →"),
   );
 }
@@ -1604,6 +1609,55 @@ function menuShelf(screen) {
 }
 
 /** The long-press / ⋯ sheet for one project. */
+// ---- project tools: one menu for duplicating a project, replacing its picture, and moving
+// settings between projects (everything except the picture, name and crop)
+let pendingSwap = null;       // a saved project to open when the replacement picture is chosen
+
+/** A project's record as saved (the open project is saved first, so the record is current). */
+async function recFor(id) {
+  if (app.project?.id === id) await persistNow();
+  return store.getProject(id);
+}
+
+function projectToolsSheet(id, name, { extra = [] } = {}) {
+  actionSheet({ title: name || "project", actions: [
+    ["replace the picture", "new photo, same settings: crop it again, then solve", () => { pendingSwap = id; swapPicker.click(); }],
+    ["duplicate project", "a full copy: photo, settings and progress", async () => {
+      const rec = await recFor(id);
+      if (rec) await duplicateProject(rec);
+    }],
+    ["import settings from…", "bring another project's settings into this one", () => chooseProject(id, `bring settings into "${name}" from…`, (otherId) => copyBetween(otherId, id))],
+    ["send settings to…", "put this project's settings onto another one", () => chooseProject(id, `send "${name}"'s settings to…`, (otherId) => copyBetween(id, otherId))],
+    ...extra,
+  ] });
+}
+
+/** A list of the other saved projects to pick from. */
+async function chooseProject(exceptId, title, onPick) {
+  const others = (await store.listProjects()).filter((r) => r.id !== exceptId);
+  if (!others.length) return toast("no other projects yet");
+  actionSheet({ title, actions: others.map((o) => {
+    const d = sanitizeProject(o.data);
+    return [d.name, `${printSize(d).label} · ${(o.modified || "").slice(0, 10)}`, () => onPick(o.id)];
+  }) });
+}
+
+/** Everything but the photo, from one project onto another. */
+async function copyBetween(fromId, toId) {
+  const [a, b] = await Promise.all([recFor(fromId), recFor(toId)]);
+  if (!a || !b) return;
+  const from = sanitizeProject(a.data), to = sanitizeProject(b.data);
+  if (!confirm(`Copy all of "${from.name}"'s settings onto "${to.name}"?\n\nEverything but the picture: colours, layers, thickness, foundations, border, back art, branding. "${to.name}" keeps its own photo, crop and name, and every stage is redone from Prep.`)) return;
+  copySettings(from, to);
+  to.modified = new Date().toISOString().slice(0, 19);
+  await store.saveProject(to);
+  await Promise.all(["prepped", "solved", "face", "backface", "side"].map((n) => store.deleteFile(toId, n)));
+  facesMade.delete(toId);
+  toast(`settings copied: "${from.name}" → "${to.name}"`, 2600);
+  if (app.project?.id === toId) openProject(toId);
+  else render();
+}
+
 /** A full copy of a saved project: its record and every stored file, under a new id. */
 async function duplicateProject(rec) {
   const d = sanitizeProject(rec.data);
@@ -1633,24 +1687,7 @@ function projectActions(rec, folders) {
     ["move to a folder", rec.data.group ? `now in ${rec.data.group.replaceAll("/", " › ")}` : null, () => folderSheet({
       title: rec.data.name, folders, current: rec.data.group,
       onPick: async (g) => { await store.setGroup(rec.id, g); render(); } })],
-    ["duplicate", "a copy with everything: photo, settings, progress", () => duplicateProject(rec)],
-    ["use another project's settings", "colours, layers, thickness, back, branding: keeps this photo and crop", async () => {
-      const others = (await store.listProjects()).filter((r) => r.id !== rec.id);
-      if (!others.length) return toast("no other projects to copy from");
-      actionSheet({ title: `settings for "${rec.data.name}" from…`, actions: others.map((o) => {
-        const d = sanitizeProject(o.data);
-        return [d.name, `${printSize(d).label} · ${(o.modified || "").slice(0, 10)}`, async () => {
-          if (!confirm(`Copy all of "${d.name}"'s settings onto "${rec.data.name}"?\n\nIts photo and crop stay. Every stage is then redone from Prep.`)) return;
-          const to = copySettings(d, sanitizeProject(rec.data));
-          to.modified = new Date().toISOString().slice(0, 19);
-          await store.saveProject(to);
-          await Promise.all(["prepped", "solved", "face", "backface", "side"].map((n) => store.deleteFile(rec.id, n)));
-          facesMade.delete(rec.id);
-          toast(`settings copied from "${d.name}"`, 2200);
-          openProject(rec.id);
-        }];
-      }) });
-    }],
+    ["copy · replace · settings…", "duplicate, replace the picture, import or send settings", () => projectToolsSheet(rec.id, rec.data.name)],
     ["save as .zip", "to move it to the Mac or another phone", () => exportProjectZip(rec.id)],
     ["delete", "from this phone, for good", async () => {
       if (!confirm(`Delete "${rec.data.name}" from this phone? This can't be undone.`)) return;
@@ -3188,9 +3225,21 @@ function previewHeights() {
 }
 
 /** The print from the front, flat colours, with the art border's pattern painted on its band. */
+/** The colour at each height as the previews draw it: the planned blend of see-through layers
+ *  (what the print should look like), or, for "Studio look", the plain colour of whichever
+ *  filament owns that layer, which is all Bambu Studio's preview shows. */
+function displayLut() {
+  const { lut } = app.solved;
+  if (!studioLook) return lut;
+  const { s, lh, mode } = solveSettings();
+  const { owner } = solve.buildLut(s.filaments, lh, mode);
+  const rgb = new Map(s.filaments.map((f) => [f.slot, hexToRgb(f.hex)]));
+  return lut.map((c, k) => rgb.get(owner[k]) || c);
+}
+
 function frontPreview(back) {
   const { lh, baseLayers, mm } = solveSettings();
-  const { w, h: hh, lut } = app.solved;
+  const { w, h: hh } = app.solved, lut = displayLut();
   const mask = app.prepped.mask;
   const img = mesh.renderTop({ heights: previewHeights(), w, h: hh, lut, mask, layerH: lh,
     baseMm: baseLayers * lh, cellMm: mm / w, shaded: false });
@@ -3337,7 +3386,7 @@ function renderExport(screen, action) {
   const back = backSettings();
 
   // flat colours: a top-down view should show exactly what each tone is (and the art border's pattern)
-  const topImg = frontPreview(back);
+  let topImg = frontPreview(back);
   const top = canvasOf(topImg);
   top.className = "preview-out";
   let oblique;
@@ -3360,9 +3409,9 @@ function renderExport(screen, action) {
     if (!gl3) return;
     if (isSplit()) {
       const { split } = tileInfo();
-      gl3.set({ heights: split.heights, w: split.w, h: split.h, mask: split.mask, lut, layerH: lh, baseMm: baseLayers * lh,
+      gl3.set({ heights: split.heights, w: split.w, h: split.h, mask: split.mask, lut: displayLut(), layerH: lh, baseMm: baseLayers * lh,
                 physicalW: mm * split.w / w, maxCols: 900 });
-    } else gl3.set({ heights, w, h: hh, mask, lut, layerH: lh, baseMm: baseLayers * lh, physicalW: mm, maxCols: 800 });
+    } else gl3.set({ heights, w, h: hh, mask, lut: displayLut(), layerH: lh, baseMm: baseLayers * lh, physicalW: mm, maxCols: 800 });
   };
   const paintTop = () => {
     let img = topImg;
@@ -3373,6 +3422,15 @@ function renderExport(screen, action) {
   const splitBtn = tiled ? h("button", { type: "button", class: `chip split-chip${splitPieces ? " on" : ""}`, onclick: () => {
     splitPieces = !splitPieces; refreshSplit();
   } }, "◫ split pieces") : null;
+  // flat colours like Studio, or the planned see-through blend
+  const lookBtn = h("button", { type: "button", class: `chip look-chip${studioLook ? " on" : ""}`,
+    title: "flat filament colours, the way Bambu Studio's preview draws them", onclick: () => {
+      studioLook = !studioLook;
+      lookBtn.classList.toggle("on", studioLook);
+      topImg = frontPreview(back);
+      paintTop(); set3D();
+      toast(studioLook ? "Studio look: flat filament colours, like Bambu Studio's preview" : "printed look: the planned blend of see-through layers", 2600);
+    } }, "◐ Studio look");
   const refreshSplit = () => {
     splitBtn?.classList.toggle("on", splitPieces);
     set3D(); paintTop(); redrawBack(0);
@@ -3526,9 +3584,9 @@ function renderExport(screen, action) {
   screen.append(
     layout.dual
       ? pane("view", frame("top down", top), frame("~30° from the plate", oblique),
-          frame("back, turned over", backCanvas), h("div", { class: "below-view" }, splitBtn, stats, warn))
+          frame("back, turned over", backCanvas), h("div", { class: "below-view" }, h("div", { class: "look-row" }, lookBtn, splitBtn), stats, warn))
       : pane("view", h("div", { class: "view-bar" }, exportChips, bigButton()),
-          frame(null, top, oblique, backCanvas), h("div", { class: "below-view" }, splitBtn, stats, warn)),
+          frame(null, top, oblique, backCanvas), h("div", { class: "below-view" }, h("div", { class: "look-row" }, lookBtn, splitBtn), stats, warn)),
     // the things to set first; the read-outs (slots, cost, size) at the bottom
     pane("ctrl",
       head("name"),

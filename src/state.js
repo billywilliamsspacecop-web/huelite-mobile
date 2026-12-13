@@ -69,13 +69,17 @@ export function uuid() {
 /** Print-Brick's three sizes. A preset fixes the crop's shape and the print's
  *  width, so its height follows; the border and corners are the defaults below. */
 export const SIZE_PRESETS = [
-  { key: "brick", label: "The Brick", w: 75, h: 115 },
+  // frame: the border added round the picture (the 7 mm rim), so the picture inside is w x h
+  { key: "brick", label: "The Brick", w: 75, h: 115, frame: 7 },
   { key: "block", label: "The Block", w: 150, h: 150 },
   { key: "signature", label: "The Signature", w: 200, h: 200 },
   // bigger than the plate: printed in jigsaw pieces (engine/tiles.js)
   { key: "mural", label: "The Mural", w: 1000, h: 1000, tiled: true },
 ];
 export const TILED_MAX_MM = 2000;
+
+/** A preset's whole print, border included: its picture size plus `frame` mm on every side. */
+export const presetSize = (pre) => ({ w: pre.w + 2 * (pre.frame || 0), h: pre.h + 2 * (pre.frame || 0) });
 
 export function defaultData(name) {
   return {
@@ -114,7 +118,7 @@ export function defaultData(name) {
       slope_mm_per_layer: 0.05,      // foundations
       // thickness: the base (slot 1, under everything) grows until the print is total_mm tall and
       // no spot is thinner than min_mm. null = off (older projects keep their base as it was)
-      thickness: { total_mm: 4, min_mm: 1 },
+      thickness: { total_mm: 4, min_mm: 2.5 },
       colours_seeded: false,
       colours_auto: false,   // colours were picked by the fit, so they follow the stack
       // height: the rim's share of the print's height (1 = full height, which holds the edges down);
@@ -294,21 +298,25 @@ export function setStatus(stage, value) {
 }
 
 /** Copy one project's settings onto another (both project.json objects, `to`
- *  changed in place): everything in Solve, Back and Export, and Prep's size,
- *  corners, adjustments and outline tuning. What belongs to `to`'s own photo
- *  stays: its crop, rotation, flip, focus areas, lasso cuts, and a
- *  transparent-PNG outline. Every stage is left to redo. */
+ *  changed in place): everything except the photo. That is all of Solve (colours,
+ *  layer height, thickness, foundations, bands, rim), all of Back and Export (back
+ *  art, art border, branding, price, formats, pieces) and Prep's size, corners and
+ *  adjustments. What belongs to `to`'s own photo stays: its name, crop, rotation,
+ *  flip, focus areas, lasso cuts, and a transparent-PNG outline. The colours are
+ *  copied exactly and held there, not re-fitted to the new photo. Every stage is
+ *  left to redo. */
 export function copySettings(from, to) {
   const clone = (v) => JSON.parse(JSON.stringify(v));
-  const f = from.prep, t = to.prep;
-  Object.assign(t, {
-    output_px: clone(f.output_px), physical_width_mm: f.physical_width_mm, preset: f.preset, tiled: f.tiled,
-    corner_radius_mm: f.corner_radius_mm, adjustments: clone(f.adjustments),
-  });
-  const keepAlpha = t.shape.mode === "alpha";
-  t.shape = { ...clone(f.shape), cuts: t.shape.cuts || [] };
-  if (keepAlpha || t.shape.mode === "alpha") t.shape.mode = keepAlpha ? "alpha" : "rect";
+  const t = to.prep;
+  const own = { crop: t.crop, rotate_deg: t.rotate_deg, flip_h: t.flip_h, focal_regions: t.focal_regions };
+  const keepCuts = t.shape?.cuts || [], keepAlpha = t.shape?.mode === "alpha";
+  to.prep = { ...clone(from.prep), ...own };
+  to.prep.shape = { ...clone(from.prep.shape), cuts: keepCuts };
+  if (keepAlpha) to.prep.shape.mode = "alpha";
+  else if (to.prep.shape.mode === "alpha") to.prep.shape.mode = "rect";
   to.solve = clone(from.solve);
+  to.solve.colours_auto = false;      // these exact colours, not a fresh fit to this photo
+  to.solve.colours_seeded = true;
   const last = to.export?.last_export ?? null;
   to.export = { ...clone(from.export), last_export: last };
   for (const k of Object.keys(to.status)) to.status[k] = PENDING;

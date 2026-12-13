@@ -11,7 +11,10 @@ export const VERSIONS = [
     changes: [
       "Orders: \"Send to HueLite\" on the site's orders page opens the print here with its size and back set",
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
-      "Projects: duplicate, and \"use another project's settings\"; Prep: swap the photo and keep the settings",
+      "The Brick is a 75 × 115 mm picture plus its 7 mm border (89 × 129 mm in all); new prints start at 2.5 mm thinnest, 4 mm total",
+      "Project tools in one menu (Prep: project ▾, Projects: ⋯): replace the picture, duplicate, import settings from…, send settings to…",
+      "Copied settings now include everything but the picture, and the colours stay exactly as copied (no re-fitting)",
+      "Export: ◐ Studio look shows flat filament colours, the way Bambu Studio draws them",
       "AR: your hand in front hides the print (depth sensing), and a soft shadow on the surface below",
       "No more \"update ready\" card right after an update already loaded",
       "AR: smooth outlines and round corners (the edge no longer stair-steps)",
