@@ -2068,8 +2068,14 @@ function rimLayers(maxLayers) {
 function solveImage({ data, mask, w, h }) {
   const { s, lh, mode, mm } = solveSettings();
   const { lut } = solve.buildLut(s.filaments, lh, mode);
-  let heights = solve.solveHeights(data.data, w, h, lut,
-    { dither: s.dither !== "none", amount: s.dither_amount ?? 1 });
+  const dith = { dither: s.dither !== "none", amount: s.dither_amount ?? 1 };
+  const f = solve.detailBlock(s.detail_mm ?? 0, mm / Math.max(1, w));
+  let heights;
+  if (f > 1) {
+    // solve in print-sized blocks, then spread them back over the pixels (see solve.detailBlock)
+    const sm = solve.blockAverage(data.data, mask, w, h, f);
+    heights = solve.blockExpand(solve.solveHeights(sm.data, sm.w, sm.h, lut, dith), sm.w, sm.h, f, w, h);
+  } else heights = solve.solveHeights(data.data, w, h, lut, dith);
   heights = solve.applyMask(heights, mask);
   heights = solve.applySlope(heights, w, h, mm / Math.max(1, w), s.slope_mm_per_layer ?? 0);
   const border = s.border || {};
@@ -2423,6 +2429,12 @@ function renderSolve(screen, action) {
           s.dither === "none" ? "none" : "bayer8", (k) => { s.dither = k; queue(); })),
       rangeField("dither amount", Math.round((s.dither_amount ?? 1) * 100), { min: 0, max: 200,
         fmt: (v) => `${v}%`, oninput: (v) => { s.dither_amount = v / 100; queue(); } }),
+
+      head("detail"),
+      chipGroup([{ key: 0, label: "every pixel" }, { key: 0.3, label: "0.3 mm" }, { key: 0.45, label: "0.45 mm" }, { key: 0.6, label: "0.6 mm" }],
+        [0, 0.3, 0.45, 0.6].includes(s.detail_mm ?? 0) ? (s.detail_mm ?? 0) : null, (k) => { s.detail_mm = k; queue(); }),
+      h("p", { class: "meta hint" }, "the smallest dot of colour. the printer lays lines about 0.4 mm wide: anything finer is dropped by the slicer " +
+        "(white highlights vanish, backgrounds smear). around 0.45 mm keeps every dot printable, so what you see here is what Studio shows."),
 
       head("border"),
       chipGroup([{ key: "raised", label: "raised rim" }, { key: "flush", label: "flush" }, { key: "none", label: "none" }],

@@ -119,6 +119,40 @@ export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1 } = {}
   return out;
 }
 
+// ---- print-sized detail. The printer lays lines about 0.4 mm wide, so a colour decision per
+// 0.1-0.2 mm pixel (and a dither pattern at that scale) can't be printed: the slicer drops the
+// thin specks, highlights vanish and backgrounds smear. Solving in blocks about the size of a line
+// keeps every dot printable, so what the preview shows is what Studio slices.
+
+/** Pixels per block side for a smallest-detail size (mm) at a pixel size (mm): 1 = off. */
+export const detailBlock = (detailMm, pxMm) => (detailMm > 0 && pxMm > 0 ? Math.max(1, Math.ceil(0.9 * detailMm / pxMm)) : 1);
+
+/** The image averaged in f x f blocks (only pixels inside the outline count, when there is one). */
+export function blockAverage(rgba, mask, w, h, f) {
+  const w2 = Math.ceil(w / f), h2 = Math.ceil(h / f), out = new Uint8ClampedArray(w2 * h2 * 4);
+  for (let by = 0; by < h2; by++) for (let bx = 0; bx < w2; bx++) {
+    let r = 0, g = 0, b = 0, n = 0, ra = 0, ga = 0, ba = 0, na = 0;
+    for (let y = by * f; y < Math.min(h, by * f + f); y++) for (let x = bx * f; x < Math.min(w, bx * f + f); x++) {
+      const p = y * w + x, i = p * 4;
+      ra += rgba[i]; ga += rgba[i + 1]; ba += rgba[i + 2]; na++;
+      if (!mask || mask[p]) { r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; n++; }
+    }
+    const o = (by * w2 + bx) * 4;
+    out[o] = n ? r / n : ra / na; out[o + 1] = n ? g / n : ga / na; out[o + 2] = n ? b / n : ba / na; out[o + 3] = 255;
+  }
+  return { data: out, w: w2, h: h2 };
+}
+
+/** Block heights back out to the full-size grid. */
+export function blockExpand(small, w2, h2, f, w, h) {
+  const out = new Uint16Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = Math.min(h2 - 1, Math.floor(y / f)) * w2;
+    for (let x = 0; x < w; x++) out[y * w + x] = small[row + Math.min(w2 - 1, Math.floor(x / f))];
+  }
+  return out;
+}
+
 /** Tall features get a sloped foundation instead of a sheer wall. */
 export function applySlope(heights, w, h, pxMm, runMmPerLayer, maxIter = 600) {
   if (runMmPerLayer <= 0) return heights;

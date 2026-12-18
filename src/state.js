@@ -114,6 +114,9 @@ export function defaultData(name) {
       filaments: DEFAULT_FILAMENTS.map((f) => ({ ...f })),
       dither: "bayer8",
       dither_amount: 1.0,
+      // the smallest dot the solve uses, in mm (0 = every pixel): about a printed line wide, so the
+      // slicer doesn't drop the fine specks and the preview matches Studio. Older projects have 0.
+      detail_mm: 0.45,
       band_mode: "blend",          // translucent blend: better results than solid bands in the user's prints
       slope_mm_per_layer: 0.05,      // foundations
       // thickness: the base (slot 1, under everything) grows until the print is total_mm tall and
@@ -219,6 +222,7 @@ export function sanitizeProject(raw) {
     filaments: fils.length ? fils : bs.filaments,
     dither: pick(so.dither, ["bayer8", "none"], "bayer8"),
     dither_amount: num(so.dither_amount, 1, 0, 4),
+    detail_mm: so.detail_mm == null ? 0 : num(so.detail_mm, 0, 0, 2),
     band_mode: pick(so.band_mode, ["solid", "blend"], "blend"),
     slope_mm_per_layer: num(so.slope_mm_per_layer, 0.05, 0, 5),
     colours_seeded: so.colours_seeded === true,

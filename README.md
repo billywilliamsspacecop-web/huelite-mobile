@@ -566,3 +566,7 @@ traced part (mesh.openEdges) and says so if one ever isn't sealed.
 - Imported project zips are bounded (inflated size cap) and their file names are never used as paths. Project files are passed through `sanitizeProject` first.
 - The one entry point for other sites is the orders hand-off (src/orders.js): it accepts messages only from printbrick3d.com (or a local dev site), caps the photo size, and replies only to those origins.
 - The repo is public and holds no photos, backups or keys (RefPhotos/, Phone-Exports/ and backups are git-ignored; checked through the whole history).
+
+## Print-sized detail (Solve › Detail)
+
+The printer lays lines about 0.4 mm wide. A colour decision per 0.1-0.2 mm pixel, and a dither pattern at that scale, can't be printed: the slicer drops the thin specks, white highlights vanish and backgrounds smear (Studio's preview showed it). `solve.detailBlock` picks a block size from the smallest detail (default 0.45 mm), `blockAverage` shrinks the picture into blocks, the solver and dither run on the blocks, and `blockExpand` spreads the heights back to the pixels. Measured on a test photo: at 180 mm, 37% of the mid-brown, 32% of the tan and 13% of the white areas were thinner than a line; on the 89 mm Brick, 52%, 51% and 40%. With 0.45 mm, none are. New projects use 0.45; projects made before it keep 0 (every pixel) until you change it.
