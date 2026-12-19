@@ -2183,7 +2183,7 @@ function renderSolve(screen, action) {
     updateStrips();
     draw();
   };
-  const queue = () => { invalidate(); clearTimeout(solveTimer); solveTimer = setTimeout(recompute, 150); };
+  const queue = () => { invalidate(); clearTimeout(solveTimer); solveTimer = setTimeout(recompute, 150); paintOpacity(); };
 
   const viewChips = chipGroup([
     { key: "sim", label: "print" }, { key: "oblique", label: "angle" },
@@ -2358,7 +2358,7 @@ function renderSolve(screen, action) {
   // flatter print with gentler steps between tones (the base keeps the total).
   const reliefNow = () => s.filaments.reduce((n, f) => n + (f.band_layers | 0), 0);
   let reliefRatios = null;
-  const reliefField = rangeField("relief (colour layers in all)", reliefNow(), { min: s.filaments.length, max: 80,
+  const makeRelief = () => rangeField("relief (colour layers in all)", reliefNow(), { min: s.filaments.length, max: 80,
     fmt: (v) => `${v} layers · ${(v * s.layer_height_mm).toFixed(2)} mm`,
     oninput: (v) => {
       if (!reliefRatios) {
@@ -2375,7 +2375,45 @@ function renderSolve(screen, action) {
       reliefTimer = setTimeout(() => { reliefRatios = null; const fresh = filTable(); filEl.replaceWith(fresh); filEl = fresh; }, 600);
       refit(); queue();
     } });
+  let reliefField = makeRelief();
   let reliefTimer = 0;
+
+  // ---- opaque highlights: a light colour needs about 0.4 mm over the colour
+  // under it to cover it. Thinner and the darker colour shows through (white over
+  // tan prints cream), though every preview draws it as solid white.
+  const OPAQUE_MM = 0.4;
+  const thinBands = () => {
+    const need = Math.max(2, Math.ceil(OPAQUE_MM / s.layer_height_mm - 1e-6));
+    const F = s.filaments, out = [];
+    let under = null;
+    F.forEach((f, i) => {
+      const n = f.band_layers | 0;
+      if (!n) return;
+      const top = F.slice(i + 1).every((g) => !(g.band_layers | 0));
+      if (under && n < need && (top || lum(f.hex) > lum(under.hex))) out.push({ f, i, n });
+      under = f;
+    });
+    return { need, out };
+  };
+  const opacEl = h("div", { class: "opac" });
+  function paintOpacity() {
+    const { need, out } = thinBands();
+    opacEl.replaceChildren();
+    if (!out.length) return;
+    const names = out.map((x) => `slot ${x.f.slot} (${x.n} layer${x.n === 1 ? "" : "s"})`).join(", ");
+    opacEl.append(
+      h("p", { class: "meta warn" }, `⚠ ${names} ${out.length === 1 ? "is" : "are"} thinner than ${OPAQUE_MM} mm. ` +
+        "the colour underneath will show through: white highlights print cream, even though the preview and Studio draw them solid."),
+      h("button", { class: "btn wide", type: "button", onclick: () => {
+        out.forEach(({ f }) => { f.band_layers = need; });
+        reliefRatios = null;
+        const fresh = filTable(); filEl.replaceWith(fresh); filEl = fresh;
+        const r = makeRelief(); reliefField.replaceWith(r); reliefField = r;
+        refit(); queue();
+        toast(`made opaque: ${need} layers (${(need * s.layer_height_mm).toFixed(2)} mm) each. the print gets taller.`, 3200);
+      } }, "make highlights opaque"));
+  }
+  paintOpacity();
 
   s.thickness = s.thickness || { total_mm: null, min_mm: null };
   /** A thickness target on a slider (tenths of a mm, 0 = off); tap the value to type more. */
@@ -2414,6 +2452,7 @@ function renderSolve(screen, action) {
       orderEl,
       head("relief"),
       reliefField,
+      opacEl,
       h("p", { class: "meta hint" }, "lower = flatter, with gentler steps between colours. the thickness setting keeps the print solid underneath."),
       h("button", { class: "btn wide gap-top", onclick: () => {
         fitColours(); refitTable(); queue();
