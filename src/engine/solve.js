@@ -82,7 +82,7 @@ export function lutWeights(filaments, layerHeight, mode = "solid") {
 
 /** Map every pixel to the height whose colour is closest (redmean).
  *  rgba is ImageData.data; returns a Uint16Array of heights. */
-export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1 } = {}) {
+export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1, bias = null } = {}) {
   const n = lut.length;
   const L = new Float32Array(n * 3);
   lut.forEach((c, i) => { L[i * 3] = c[0]; L[i * 3 + 1] = c[1]; L[i * 3 + 2] = c[2]; });
@@ -110,10 +110,95 @@ export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1 } = {}
         const lr = L[k * 3], lg = L[k * 3 + 1], lb = L[k * 3 + 2];
         const rbar = (r + lr) * 0.5;
         const dr = r - lr, dg = g - lg, db = b - lb;
-        const d = (2 + rbar / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rbar) / 256) * db * db;
+        let d = (2 + rbar / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rbar) / 256) * db * db;
+        if (bias) d *= bias[k];
         if (d < bestD) { bestD = d; best = k; }
       }
       out[p] = best;
+    }
+  }
+  return out;
+}
+
+// ---- colour reach. Every pixel takes the filament tone it is closest to, so a filament with
+// more layers (or a colour close to the photo's) claims more of the picture. Reach tilts that:
+// a filament at +100 counts as twice as close as it really is, at -100 twice as far. An exact
+// match always still wins, so it only decides the in-between pixels.
+
+/** Per-tone distance multipliers from each filament's `reach` (-100..100), or null when all are 0. */
+export function reachBias(filaments, owner) {
+  const by = new Map(filaments.map((f) => [f.slot, Math.max(-100, Math.min(100, Number(f.reach) || 0))]));
+  if (![...by.values()].some((r) => r)) return null;
+  const b = new Float32Array(owner.length);
+  owner.forEach((slot, k) => { b[k] = Math.pow(4, -(by.get(slot) || 0) / 100); });
+  return b;
+}
+
+// ---- colour rules: "everything close to this colour in the photo gets less colour, or becomes
+// slot N's tone". Closeness is measured in Lab (how different two colours look), and "any shade"
+// compares only the hue and richness so a dark purple and a light purple both count.
+
+const LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+const labF = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+export function rgbToLab(r, g, b) {
+  const R = LIN[r | 0], G = LIN[g | 0], B = LIN[b | 0];
+  const fx = labF((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
+  const fy = labF(0.2126 * R + 0.7152 * G + 0.0722 * B);
+  const fz = labF((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+const labCache = new WeakMap();
+/** Lab of every pixel (L, a, b interleaved), kept per pixel array so tweaking a rule doesn't redo it. */
+export function labOf(rgba) {
+  let lab = labCache.get(rgba);
+  if (!lab) {
+    const n = rgba.length >> 2;
+    lab = new Float32Array(n * 3);
+    for (let p = 0; p < n; p++) {
+      const [L, a, b] = rgbToLab(rgba[p * 4], rgba[p * 4 + 1], rgba[p * 4 + 2]);
+      lab[p * 3] = L; lab[p * 3 + 1] = a; lab[p * 3 + 2] = b;
+    }
+    labCache.set(rgba, lab);
+  }
+  return lab;
+}
+export const ruleActive = (r) => !!r && /^#[0-9a-f]{6}$/i.test(r.hex || "") && (r.tol || 0) > 0 &&
+  (r.action === "slot" ? (r.slot | 0) >= 1 : (r.amount ?? 100) > 0);
+/** How much each pixel belongs to the rule: 1 = right on the colour, 0 = outside the tolerance. */
+export function ruleWeights(lab, n, rule, out = new Float32Array(n)) {
+  const [L0, a0, b0] = rgbToLab(...hexToRgb(rule.hex));
+  const R = Math.max(0.5, rule.tol * 0.6), lo = R * 0.55, any = rule.shade !== "this";
+  for (let p = 0; p < n; p++) {
+    const da = lab[p * 3 + 1] - a0, db = lab[p * 3 + 2] - b0;
+    const d = any ? Math.hypot(da, db) : Math.hypot(lab[p * 3] - L0, da, db);
+    if (d >= R) { out[p] = 0; continue; }
+    const t = d <= lo ? 0 : (d - lo) / (R - lo);
+    out[p] = 1 - t * t * (3 - 2 * t);
+  }
+  return out;
+}
+/** The photo with the colour rules applied (a copy; the same array back when there are none).
+ *  toneFor(slot) is the [r,g,b] that slot's band prints as at its top. */
+export function applyColourRules(rgba, rules, toneFor) {
+  const act = (rules || []).filter(ruleActive);
+  if (!act.length) return rgba;
+  const n = rgba.length >> 2, lab = labOf(rgba), out = new Uint8ClampedArray(rgba);
+  const wts = new Float32Array(n);
+  for (const r of act) {
+    ruleWeights(lab, n, r, wts);
+    const tone = r.action === "slot" ? toneFor(r.slot | 0) : null;
+    if (r.action === "slot" && !tone) continue;
+    const amt = (r.amount ?? 100) / 100;
+    for (let p = 0; p < n; p++) {
+      const c = wts[p];
+      if (!c) continue;
+      const i = p * 4;
+      if (tone) {
+        out[i] += (tone[0] - out[i]) * c; out[i + 1] += (tone[1] - out[i + 1]) * c; out[i + 2] += (tone[2] - out[i + 2]) * c;
+      } else {
+        const l = 0.299 * out[i] + 0.587 * out[i + 1] + 0.114 * out[i + 2], t = c * amt;
+        out[i] += (l - out[i]) * t; out[i + 1] += (l - out[i + 1]) * t; out[i + 2] += (l - out[i + 2]) * t;
+      }
     }
   }
   return out;

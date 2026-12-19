@@ -18,7 +18,7 @@ import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
 import { uuid, copySettings, presetSize } from "./state.js";
 import { h } from "./dom.js";
-import { actionSheet, attachRail, colourSheet, folderSheet, slider } from "./ui.js";
+import { actionSheet, attachRail, colourRuleSheet, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
 import { amsIcon, amsName, paintSpool, slotBadge, spool } from "./spool.js";
 import { createShelf } from "./shelf.js";
@@ -68,6 +68,8 @@ const disposers = [];         // things a screen must release before the next on
 
 // ---------------------------------------------------------------- helpers
 const head = (text) => h("div", { class: "section-head" }, `[ ${text} ]`);
+const sub = (text) => h("p", { class: "meta sect-sub" }, text);
+const subHead = (text) => h("div", { class: "sub-head" }, text);
 // Desktop view panel: corner marks + optional caption.
 const frame = (caption, ...kids) => h("div", { class: "frame" },
   h("i"), h("i"), h("i"), h("i"),
@@ -84,7 +86,7 @@ function pane(cls, ...kids) {
   let group = null;
   for (const k of flat) {
     if (!group || (k instanceof Element && k.classList.contains("section-head"))) {
-      group = h("div", { class: "group" });
+      group = h("div", { class: cls.split(" ").includes("boxed") ? "group box" : "group" });
       inner.append(group);
     }
     group.append(k);
@@ -2067,15 +2069,20 @@ function rimLayers(maxLayers) {
 
 function solveImage({ data, mask, w, h }) {
   const { s, lh, mode, mm } = solveSettings();
-  const { lut } = solve.buildLut(s.filaments, lh, mode);
-  const dith = { dither: s.dither !== "none", amount: s.dither_amount ?? 1 };
+  const { lut, owner } = solve.buildLut(s.filaments, lh, mode);
+  const dith = { dither: s.dither !== "none", amount: s.dither_amount ?? 1, bias: solve.reachBias(s.filaments, owner) };
+  // colour rules: recolour what the photo has close to a picked colour before matching
+  const photo = solve.applyColourRules(data.data, s.colour_rules, (slot) => {
+    const f = s.filaments.find((x) => x.slot === slot);
+    return f ? lut[Math.min(lut.length - 1, solve.bandEndLayer(s.filaments, slot))] : null;
+  });
   const f = solve.detailBlock(s.detail_mm ?? 0, mm / Math.max(1, w));
   let heights;
   if (f > 1) {
     // solve in print-sized blocks, then spread them back over the pixels (see solve.detailBlock)
-    const sm = solve.blockAverage(data.data, mask, w, h, f);
+    const sm = solve.blockAverage(photo, mask, w, h, f);
     heights = solve.blockExpand(solve.solveHeights(sm.data, sm.w, sm.h, lut, dith), sm.w, sm.h, f, w, h);
-  } else heights = solve.solveHeights(data.data, w, h, lut, dith);
+  } else heights = solve.solveHeights(photo, w, h, lut, dith);
   heights = solve.applyMask(heights, mask);
   heights = solve.applySlope(heights, w, h, mm / Math.max(1, w), s.slope_mm_per_layer ?? 0);
   const border = s.border || {};
@@ -2312,13 +2319,14 @@ function renderSolve(screen, action) {
   const refitTable = () => {
     const fresh = filTable(); filEl.replaceWith(fresh); filEl = fresh;
     const o = orderRow(); orderEl.replaceWith(o); orderEl = o;
+    paintReach();
   };
 
   // ---- stack order: which colour sits on which. Swapping moves a colour (with
   // its TD and layers) to another slot, so the AMS slots follow the new order.
   let picked = -1;
   const swapFil = (a, b) => {
-    const F = s.filaments, keys = ["hex", "name", "td_mm", "band_layers"];
+    const F = s.filaments, keys = ["hex", "name", "td_mm", "band_layers", "reach"];
     const A = Object.fromEntries(keys.map((k) => [k, F[a][k]]));
     keys.forEach((k) => { F[a][k] = F[b][k]; F[b][k] = A[k]; });
   };
@@ -2347,7 +2355,7 @@ function renderSolve(screen, action) {
         } }, "⇅ flip order"),
         h("button", { class: "btn grow", type: "button", onclick: () => {
           const order = F.map((f, i) => i).sort((a, b) => lum(F[a].hex) - lum(F[b].hex));
-          const snap = F.map((f) => ({ hex: f.hex, name: f.name, td_mm: f.td_mm, band_layers: f.band_layers }));
+          const snap = F.map((f) => ({ hex: f.hex, name: f.name, td_mm: f.td_mm, band_layers: f.band_layers, reach: f.reach }));
           order.forEach((from, to) => Object.assign(F[to], snap[from]));
           reordered("darkest at the bottom, lightest on top");
         } }, "dark → light")));
@@ -2378,6 +2386,58 @@ function renderSolve(screen, action) {
   let reliefField = makeRelief();
   let reliefTimer = 0;
 
+  // ---- colour reach: a tilt on how many of the in-between pixels each filament claims
+  const reachEl = h("div", { class: "reach" });
+  const resetReach = h("button", { class: "btn wide", type: "button", onclick: () => {
+    s.filaments.forEach((f) => { f.reach = 0; }); paintReach(); queue(); } }, "reset reach");
+  const syncReset = () => { resetReach.hidden = !s.filaments.some((f) => f.reach); };
+  function paintReach() {
+    reachEl.replaceChildren(
+      ...s.filaments.map((f) => rangeField(`${amsName(f.slot)} · ${f.hex}`, f.reach || 0, { min: -100, max: 100, step: 5, typeMin: -100, typeMax: 100,
+        fmt: (v) => (v === 0 ? "0 · as is" : v > 0 ? `+${v} · takes more` : `${v} · takes less`),
+        oninput: (v) => { f.reach = Math.round(v); syncReset(); queue(); } })),
+      resetReach);
+    syncReset();
+  }
+  paintReach();
+
+  // ---- colour tolerance: rules built by tapping the photo
+  s.colour_rules = s.colour_rules || [];
+  const rulesEl = h("div", { class: "rules" });
+  const ruleText = (r) => `${r.shade === "this" ? "only this brightness" : "any shade"} · tolerance ${r.tol} → ` +
+    (r.action === "slot" ? `fill with ${amsName(r.slot)}` : `${r.amount ?? 100}% less colour`);
+  let ruleDirty = false;
+  function paintRules() {
+    rulesEl.replaceChildren(...[
+      ...s.colour_rules.map((r) => h("div", { class: "rule-row" },
+        h("span", { class: "rule-sw", style: `background:${r.hex}` }),
+        h("div", { class: "rule-txt" }, h("b", {}, r.hex), h("span", { class: "meta" }, ruleText(r))),
+        h("button", { class: "btn small", type: "button", onclick: () => openRule(r) }, "edit"),
+        h("button", { class: "btn small", type: "button", "aria-label": `remove ${r.hex}`, onclick: () => {
+          s.colour_rules = s.colour_rules.filter((x) => x !== r); ruleDirty = true; settleRules();
+        } }, "✕"))),
+      h("button", { class: "btn wide", type: "button", onclick: () => openRule(null) }, "＋ pick a colour on the photo"),
+      !s.colour_rules.length ? h("p", { class: "meta hint" }, "nothing picked yet. e.g. tap the purple jacket, set \"any shade\", and give it less colour.") : null].filter(Boolean));
+  }
+  /** After rules change: re-fit the filament colours (the photo they fit is now different), repaint, re-solve. */
+  function settleRules() {
+    ruleDirty = false;
+    refit(); paintRules(); queue();
+  }
+  function openRule(r) {
+    currentSheet?.close();
+    const rule = r || { hex: null, tol: 30, shade: "any", action: "less", slot: 1, amount: 100 };
+    currentSheet = colourRuleSheet({
+      title: r ? "change this colour rule" : "pick a colour to change",
+      rule, photo: photoPicker(),
+      slots: s.filaments.map((f) => ({ slot: f.slot, hex: f.hex, label: amsName(f.slot) })),
+      onChange: () => { if (!s.colour_rules.includes(rule)) s.colour_rules.push(rule); ruleDirty = true; queue(); },
+      onRemove: (x) => { s.colour_rules = s.colour_rules.filter((y) => y !== x); ruleDirty = true; },
+      onClose: () => { currentSheet = null; if (ruleDirty) settleRules(); else paintRules(); },
+    });
+  }
+  paintRules();
+
   // ---- opaque highlights: a light colour needs about 0.4 mm over the colour
   // under it to cover it. Thinner and the darker colour shows through (white over
   // tan prints cream), though every preview draws it as solid white.
@@ -2399,7 +2459,7 @@ function renderSolve(screen, action) {
   function paintOpacity() {
     const { need, out } = thinBands();
     opacEl.replaceChildren();
-    if (!out.length) return;
+    if (!out.length) { opacEl.append(h("p", { class: "meta ok" }, "✓ every light colour on top is thick enough to cover what's under it.")); return; }
     const names = out.map((x) => `slot ${x.f.slot} (${x.n} layer${x.n === 1 ? "" : "s"})`).join(", ");
     opacEl.append(
       h("p", { class: "meta warn" }, `⚠ ${names} ${out.length === 1 ? "is" : "are"} thinner than ${OPAQUE_MM} mm. ` +
@@ -2435,8 +2495,9 @@ function renderSolve(screen, action) {
       h("div", { class: "view-bar" }, viewChips, lightChip, layout.side ? null : bigButton()),
       frame(null, view),
       h("div", { class: "below-view" }, summary, readoutBeside ? readout : null)),
-    pane("ctrl",
+    pane("ctrl boxed",
       head("foundations"),
+      sub("gentle slopes between colour levels, so each layer has something to sit on. 0.05 is the usual."),
       // 0-100 on the slider = 0.000-0.100 mm: the 0.01-0.05 that prints well is most of its travel
       rangeField("foundations", Math.min(100, Math.round((s.slope_mm_per_layer ?? 0) * 1000)), { min: 0, max: 100, key: true,
         fmt: (v) => (v ? `${(v / 1000).toFixed(3)} mm run / layer` : "off"),
@@ -2445,14 +2506,14 @@ function renderSolve(screen, action) {
       (s.slope_mm_per_layer ?? 0) > 0.1 && h("p", { class: "meta" },
         `this project is at ${s.slope_mm_per_layer.toFixed(2)}, past the slider's 0.100 end; moving it sets a new value.`),
 
-      head("filaments"),
+      head("filament colours"),
+      sub("the colour on each slot, in the order they print, and how thick each one is."),
       h("p", { class: "meta hint" }, "slot 1 prints lowest · tap a spool to choose its colour"),
       filEl,
-      head("stack order"),
+      subHead("stack order"),
       orderEl,
-      head("relief"),
+      subHead("relief"),
       reliefField,
-      opacEl,
       h("p", { class: "meta hint" }, "lower = flatter, with gentler steps between colours. the thickness setting keeps the print solid underneath."),
       h("button", { class: "btn wide gap-top", onclick: () => {
         fitColours(); refitTable(); queue();
@@ -2460,7 +2521,20 @@ function renderSolve(screen, action) {
       h("p", { class: "meta hint" }, "picks the filament colours that make the printed stack look most like your prepped photo. " +
         "the strip under a swatch is what that band really prints as."),
 
-      head("colour"),
+      head("colour reach"),
+      sub("how much of the picture each filament takes. raise one to let it spread further, lower it to pull it back. 0 = matched purely by closeness."),
+      reachEl,
+
+      head("colour tolerance"),
+      sub("pick a colour on the photo, say how close counts as the same, then give it less colour or swap it for a filament. good for a purple jacket taking over the print."),
+      rulesEl,
+
+      head("highlights"),
+      sub("the lightest colours sit on top of darker ones. if they're too thin, the colour underneath shows through."),
+      opacEl,
+
+      head("tones and dither"),
+      sub("translucent blends the colours smoothly; solid bands make crisp steps. dither mixes tones with a fine pattern."),
       chipGroup([{ key: "blend", label: "translucent blend" }, { key: "solid", label: "solid bands" }],
         s.band_mode || "blend", (k) => { s.band_mode = k; refit(); queue(); }),
       h("div", { class: "gap-top" },
@@ -2470,12 +2544,14 @@ function renderSolve(screen, action) {
         fmt: (v) => `${v}%`, oninput: (v) => { s.dither_amount = v / 100; queue(); } }),
 
       head("detail"),
+      sub("the smallest dot of colour the print plans."),
       chipGroup([{ key: 0, label: "every pixel" }, { key: 0.3, label: "0.3 mm" }, { key: 0.45, label: "0.45 mm" }, { key: 0.6, label: "0.6 mm" }],
         [0, 0.3, 0.45, 0.6].includes(s.detail_mm ?? 0) ? (s.detail_mm ?? 0) : null, (k) => { s.detail_mm = k; queue(); }),
       h("p", { class: "meta hint" }, "the smallest dot of colour. the printer lays lines about 0.4 mm wide: anything finer is dropped by the slicer " +
         "(white highlights vanish, backgrounds smear). around 0.45 mm keeps every dot printable, so what you see here is what Studio shows."),
 
       head("border"),
+      sub("the frame round the picture, and how tall it stands."),
       chipGroup([{ key: "raised", label: "raised rim" }, { key: "flush", label: "flush" }, { key: "none", label: "none" }],
         s.border.mode || "raised", (k) => { s.border.mode = k; s.border.enabled = k !== "none"; queue(); }),
       app.prepped.mask && h("p", { class: "meta hint" }, "the rim follows the outline"),
@@ -2489,12 +2565,14 @@ function renderSolve(screen, action) {
       readoutBeside ? null : [head("summary"), readout],
 
       head("thickness"),
+      sub("how thick the whole print is, and its thinnest spot."),
       thickField("total height", "total_mm", 3, 6),
       thickField("thinnest spot at least", "min_mm", 1, 3),
       h("p", { class: "meta hint" }, "the base under everything (slot 1) grows to reach these. it doesn't change the colours. " +
         "slide to 0 for off; tap a value to type one past the slider."),
 
       head("layers"),
+      sub("layer height and the base under everything."),
       numField("layer height (mm)", s.layer_height_mm, { step: "0.02", min: 0.04, max: 0.3, fmt: (v) => v.toFixed(2),
         onchange: (v) => { s.layer_height_mm = v; queue(); } }),
       numField("base depth at least (mm)", +(s.base_layers * s.layer_height_mm).toFixed(2), { step: "0.2", min: 0.4, max: 8,
@@ -2516,9 +2594,11 @@ function renderSolve(screen, action) {
 function fitColours() {
   const { s, lh, mode } = solveSettings();
   const { data, mask } = app.prepped;
-  const seeds = solve.importColours(data.data, mask, s.filaments.length);
+  // the photo as the print will see it: colours set to "less colour" shouldn't pull a filament towards them
+  const px = solve.applyColourRules(data.data, (s.colour_rules || []).filter((r) => r.action !== "slot"), () => null);
+  const seeds = solve.importColours(px, mask, s.filaments.length);
   const start = s.filaments.map((f, i) => seeds[i] ?? f.hex);
-  const fitted = solve.fitFilaments(data.data, mask, s.filaments.map((f, i) => ({ ...f, hex: start[i] })),
+  const fitted = solve.fitFilaments(px, mask, s.filaments.map((f, i) => ({ ...f, hex: start[i] })),
     lh, mode, { start });
   fitted.forEach((hex, i) => { s.filaments[i].hex = hex; s.filaments[i].name = ""; });
   s.colours_auto = true;

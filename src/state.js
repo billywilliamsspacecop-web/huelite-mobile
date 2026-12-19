@@ -212,6 +212,7 @@ export function sanitizeProject(raw) {
     hex: hex(f?.hex, (DEFAULT_FILAMENTS[i] || DEFAULT_FILAMENTS[0]).hex),
     td_mm: num(f?.td_mm, 1, 0.05, 6),
     band_layers: Math.round(num(f?.band_layers, 12, 0, 120)),
+    reach: Math.round(num(f?.reach, 0, -100, 100)),
   }));
   const bo = obj(so.border);
   out.solve = {
@@ -223,6 +224,14 @@ export function sanitizeProject(raw) {
     dither: pick(so.dither, ["bayer8", "none"], "bayer8"),
     dither_amount: num(so.dither_amount, 1, 0, 4),
     detail_mm: so.detail_mm == null ? 0 : num(so.detail_mm, 0, 0, 2),
+    colour_rules: (Array.isArray(so.colour_rules) ? so.colour_rules : []).slice(0, 12).filter((r) => r && /^#[0-9a-f]{6}$/i.test(r.hex || "")).map((r) => ({
+      hex: r.hex.toUpperCase(),
+      tol: Math.round(num(r.tol, 30, 1, 100)),
+      shade: r.shade === "this" ? "this" : "any",
+      action: r.action === "slot" ? "slot" : "less",
+      slot: Math.round(num(r.slot, 1, 1, 8)),
+      amount: Math.round(num(r.amount, 100, 0, 100)),
+    })),
     band_mode: pick(so.band_mode, ["solid", "blend"], "blend"),
     slope_mm_per_layer: num(so.slope_mm_per_layer, 0.05, 0, 5),
     colours_seeded: so.colours_seeded === true,

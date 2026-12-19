@@ -9,6 +9,7 @@
 import { h } from "./dom.js";
 import { folderName, folderLeaf, joinFolder } from "./state.js";
 import { COMMON, hexToRgb, hsvToRgb, isHex, rgbToHsv, toHex } from "./colour.js";
+import { labOf, rgbToLab, ruleWeights } from "./engine/solve.js";
 
 // ---------------------------------------------------------------- slider
 /** Returns a row: [-] track with handle [+]. Only the handle drags; the -/+
@@ -385,6 +386,114 @@ export function colourSheet({ title, hex, printedAs, palette = [], photo = null,
   document.body.append(backdrop);
   requestAnimationFrame(() => { drawSv(); refresh(); });
   new ResizeObserver(drawSv).observe(sv);
+  return { close };
+}
+
+// ---------------------------------------------------------------- colour rule sheet
+/** Tap a colour on the photo, say how close counts as "the same", and what to do with it.
+ *  `rule` is edited in place ({ hex, tol, shade, action, slot, amount }); onChange(rule) fires on every
+ *  change after a colour is picked. Everything that matches glows pink on the photo while you adjust. */
+export function colourRuleSheet({ title, rule, photo, slots, onChange, onRemove, onClose }) {
+  const r = rule;
+  const W = photo.canvas.width, H = photo.canvas.height;
+  const eye = h("canvas", { class: "eye" });
+  const glow = h("canvas", { class: "eye glow" });
+  const ring = h("div", { class: "eye-ring" });
+  const box = h("div", { class: "eye-box rule-eye", style: `aspect-ratio:${W} / ${H}; width:min(100%, calc(var(--eyeh, 30dvh) * ${W / H}))` }, eye, glow, ring);
+  eye.width = glow.width = W; eye.height = glow.height = H;
+  eye.getContext("2d").drawImage(photo.canvas, 0, 0);
+  const lab = labOf(eye.getContext("2d").getImageData(0, 0, W, H).data);
+  ring.hidden = true;
+
+  const status = h("p", { class: "meta" }, "tap the photo on a colour you want to change");
+  const swatch = h("span", { class: "rule-sw" });
+  const body = h("div", { class: "rule-body" });
+  let raf = 0;
+  const paintGlow = () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      if (!r.hex) return;
+      const wts = ruleWeights(lab, W * H, r);
+      const img = new ImageData(W, H);
+      let n = 0;
+      for (let p = 0; p < wts.length; p++) {
+        const c = wts[p];
+        if (c > 0.02) { img.data[p * 4] = 255; img.data[p * 4 + 1] = 40; img.data[p * 4 + 2] = 210; img.data[p * 4 + 3] = Math.round(70 + c * 150); n += c; }
+      }
+      glow.getContext("2d").putImageData(img, 0, 0);
+      status.textContent = `${r.hex} · pink = what this changes: ${Math.round(100 * n / wts.length)}% of the photo`;
+      swatch.style.background = r.hex;
+    });
+  };
+  const changed = () => { paintGlow(); onChange?.(r); };
+
+  const chips = (options, cur, pick) => {
+    const row = h("div", { class: "chips" });
+    for (const o of options) {
+      const b = h("button", { type: "button", class: `chip${o.key === cur ? " on" : ""}`, onclick: () => {
+        row.querySelectorAll(".chip").forEach((c) => c.classList.remove("on")); b.classList.add("on"); pick(o.key); } },
+      o.dot ? h("i", { class: "chip-dot", style: `background:${o.dot}` }) : null, o.label);
+      row.append(b);
+    }
+    return row;
+  };
+  const buildBody = () => {
+    body.replaceChildren();
+    if (!r.hex) return;
+    const amount = h("div", { class: "rule-amount" });
+    const paintAmount = () => {
+      amount.replaceChildren();
+      if (r.action === "slot") return;
+      amount.append(h("div", { class: "sheet-head" }, "[ how much less colour ]"),
+        slider({ min: 10, max: 100, step: 5, value: r.amount ?? 100, fmt: (v) => `${v}%`, onInput: (v) => { r.amount = v; changed(); } }),
+        h("p", { class: "meta" }, "100% turns it fully grey, so it is matched by brightness only and lands on your browns, tans and whites instead of a purple."));
+    };
+    body.append(
+      h("div", { class: "sheet-head" }, "[ which colours count as this one ]"),
+      slider({ min: 1, max: 100, step: 1, value: r.tol, fmt: (v) => (v < 25 ? `${v} · only very close` : v < 55 ? `${v} · similar` : `${v} · wide`),
+        onInput: (v) => { r.tol = v; changed(); } }),
+      chips([{ key: "any", label: "any shade of it (dark and light)" }, { key: "this", label: "only this brightness" }], r.shade, (k) => { r.shade = k; changed(); }),
+      h("div", { class: "sheet-head" }, "[ what to do with them ]"),
+      chips([{ key: "less", label: "less colour" },
+        ...slots.map((x) => ({ key: `slot${x.slot}`, label: `fill with ${x.label}`, dot: x.hex }))],
+        r.action === "slot" ? `slot${r.slot}` : "less",
+        (k) => { if (k === "less") r.action = "less"; else { r.action = "slot"; r.slot = +k.slice(4); } paintAmount(); changed(); }),
+      amount,
+      onRemove ? h("button", { class: "btn wide gap-top", type: "button", onclick: () => { close(); onRemove(r); } }, "remove this colour rule") : null);
+    paintAmount();
+  };
+
+  let down = false;
+  const pick = (e) => {
+    const b = eye.getBoundingClientRect();
+    const nx = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), ny = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height));
+    const c = photo.sample(nx, ny);
+    if (!c) return;
+    ring.style.left = `${nx * 100}%`; ring.style.top = `${ny * 100}%`; ring.hidden = false;
+    const first = !r.hex;
+    r.hex = c.toUpperCase();
+    if (first) {
+      const [, a, bb] = rgbToLab(...hexToRgb(r.hex));
+      Object.assign(r, { tol: 30, shade: Math.hypot(a, bb) >= 15 ? "any" : "this", action: "less", slot: slots[0]?.slot || 1, amount: 100 });
+      buildBody();
+    }
+    changed();
+  };
+  box.addEventListener("pointerdown", (e) => { try { box.setPointerCapture(e.pointerId); } catch { /* synthetic or lost pointer */ } down = true; pick(e); e.preventDefault(); });
+  box.addEventListener("pointermove", (e) => { if (down) pick(e); });
+  box.addEventListener("pointerup", () => { down = false; });
+  box.addEventListener("pointercancel", () => { down = false; });
+
+  function close() { document.removeEventListener("keydown", onKey); cancelAnimationFrame(raf); backdrop.remove(); onClose?.(); }
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  document.addEventListener("keydown", onKey);
+  const sheet = h("div", { class: "sheet rule-sheet", role: "dialog", "aria-label": title },
+    h("div", { class: "sheet-bar" }, h("b", {}, title), h("button", { class: "sheet-x", type: "button", "aria-label": "close", onclick: close }, "✕")),
+    box, h("div", { class: "rule-status" }, swatch, status), body,
+    h("button", { class: "btn primary sheet-done", type: "button", onclick: close }, "done"));
+  const backdrop = h("div", { class: "sheet-backdrop", onpointerdown: (e) => { if (e.target === backdrop) close(); } }, sheet);
+  document.body.append(backdrop);
+  if (r.hex) { buildBody(); paintGlow(); }
   return { close };
 }
 
