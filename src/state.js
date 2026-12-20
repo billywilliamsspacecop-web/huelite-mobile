@@ -122,7 +122,7 @@ export function defaultData(name) {
       // the smallest dot the solve uses, in mm (0 = every pixel): about a printed line wide, so the
       // slicer doesn't drop the fine specks and the preview matches Studio. Older projects have 0.
       detail_mm: 0.45,
-      band_mode: "blend",          // translucent blend: better results than solid bands in the user's prints
+      band_mode: "solid",          // new projects start on solid bands (the user switches to blend to compare); older projects keep what they saved
       slope_mm_per_layer: 0.05,      // foundations
       // thickness: the base (slot 1, under everything) grows until the print is total_mm tall and
       // no spot is thinner than min_mm. null = off (older projects keep their base as it was)

@@ -11,6 +11,7 @@ export const VERSIONS = [
     changes: [
       "Orders: \"Send to HueLite\" on the site's orders page opens the print here with its size and back set",
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
+      "New projects start on solid bands instead of the translucent blend (switch in Solve to compare; saved projects keep theirs)",
       "The Brick now starts with Detail at 0.3 mm (the bigger sizes stay at 0.45 mm): its picture has far fewer dots across, so it plans in finer ones to keep faces and edges",
       "Solve colour controls: colour reach (how much of the picture each filament takes) and colour tolerance (tap a colour on the photo, say how close counts, then give it less colour or fill it with a filament: stops a purple jacket taking over the print). The Solve page is now in labelled boxes",
       "Solve: a warning when a light colour on top is thinner than 0.4 mm (the colour below shows through, so white highlights print cream), with a make highlights opaque button that thickens those bands",
