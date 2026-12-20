@@ -70,13 +70,18 @@ export function uuid() {
  *  width, so its height follows; the border and corners are the defaults below. */
 export const SIZE_PRESETS = [
   // frame: the border added round the picture (the 7 mm rim), so the picture inside is w x h
-  { key: "brick", label: "The Brick", w: 75, h: 115, frame: 7 },
+  // detail_mm: Solve > Detail for a new project at this size. The Brick has far fewer dots across than the
+  // bigger sizes, so it plans in finer ones (0.3 mm; the others use 0.45 mm, about one printed line)
+  { key: "brick", label: "The Brick", w: 75, h: 115, frame: 7, detail_mm: 0.3 },
   { key: "block", label: "The Block", w: 150, h: 150 },
   { key: "signature", label: "The Signature", w: 200, h: 200 },
   // bigger than the plate: printed in jigsaw pieces (engine/tiles.js)
   { key: "mural", label: "The Mural", w: 1000, h: 1000, tiled: true },
 ];
 export const TILED_MAX_MM = 2000;
+
+/** Solve > Detail a new print at this size starts with. */
+export const presetDetail = (key) => SIZE_PRESETS.find((x) => x.key === key)?.detail_mm ?? 0.45;
 
 /** A preset's whole print, border included: its picture size plus `frame` mm on every side. */
 export const presetSize = (pre) => ({ w: pre.w + 2 * (pre.frame || 0), h: pre.h + 2 * (pre.frame || 0) });

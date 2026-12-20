@@ -1,4 +1,4 @@
-import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
+import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, presetDetail, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
          joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES, WORK_STAGES,
          STAGES, folderPath } from "./state.js";
 import { backWords, listenForSite, projectSetup } from "./orders.js";
@@ -294,6 +294,7 @@ async function openPhoto(file, setup = null) {
     Object.assign(d.prep, s.prep);
     Object.assign(d.export.back, s.back);
   }
+  app.project.solve.detail_mm = presetDetail(app.project.prep.preset);
   // a transparent PNG almost always means "cut it out"
   if (app.sourceHasAlpha) app.project.prep.shape.mode = "alpha";
   app.prepped = app.proxy = app.solved = null;
@@ -1044,6 +1045,9 @@ function renderPrep(screen, action) {
     setPreset(key);
     const pre = SIZE_PRESETS.find((x) => x.key === key);
     if (pre) p.tiled = !!pre.tiled;
+    // the size picks the Detail it starts with, unless Detail was set by hand to something else
+    const sv = app.project.solve;
+    if (pre && [0.3, 0.45].includes(sv.detail_mm)) sv.detail_mm = presetDetail(key);
     if (pre?.tiled) {
       // big thin pieces warp: start them thicker (Solve › thickness can change it)
       const t = app.project.solve.thickness = app.project.solve.thickness || {};
