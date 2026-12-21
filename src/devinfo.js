@@ -9,6 +9,8 @@ export const VERSIONS = [
   {
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "Solve controls are in three tabs: colours (filaments, order, repeat stack, relief, highlights), fitting (colour reach, tolerance, tones and dither, detail) and thickness & edge (foundations, border, summary, thickness, layers). The preview stays pinned above them",
+      "Solve preview size button: tap to cycle normal, small, and folded away to just its buttons (phone layouts)",
       "Repeat stack: fixed a crash that blacked out Solve once it was on; a new \"white under each colour\" button builds the repeating stack in one tap (the lightest filament goes under every colour); it now says it starts as a copy of your bands, so nothing changes until you edit it",
       "If a stage fails to draw you now get its error message and the stages button, instead of a black screen",
       "Solve › repeat stack (experimental, off by default): a colour can come back in the stack, e.g. white under each colour, like hand-painted multicolour models. You set the order and the layers of each band; the colour fitting is paused while it is on",

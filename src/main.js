@@ -36,6 +36,7 @@ let cropper = null;
 let swReg = null, updateWaiting = false;   // set by the service worker code at the end
 let aspectKey = "free";
 let solveView = "sim";
+let solveTab = "colours";     // which tab of the Solve controls is open
 let solveTimer = 0;
 let exportOpts = { detail: "fine", formats: { "3mf": true, stl: false } };   // fine: barely bigger files, more detail
 const BED_MM = bambu3mf.BUILD_VOLUME_MM;   // the Bambu Lab A1 plate: 256 x 256 x 256 mm
@@ -1311,6 +1312,20 @@ function bigButton() {
     } }, "⤢");
 }
 
+/** Solve's preview: normal, small, or folded away to just its buttons (stacked layouts only). */
+function viewSizeButton() {
+  const el = document.documentElement;
+  const NEXT = { "": "small", small: "off", off: "" };
+  const LABEL = { "": "▁", small: "▔", off: "▣" };
+  const b = h("button", { class: "big-btn vs-btn", type: "button", "aria-label": "preview size: normal, small or hidden",
+    title: "preview: normal / small / hidden", onclick: () => {
+      el.dataset.vs = NEXT[el.dataset.vs || ""];
+      b.textContent = LABEL[el.dataset.vs || ""];
+      requestAnimationFrame(() => rail?.update());
+    } }, LABEL[el.dataset.vs || ""]);
+  return b;
+}
+
 // ---------------------------------------------------------------- home
 const pref = (k, fb) => { try { return localStorage.getItem(`huelite.${k}`) ?? fb; } catch { return fb; } };
 const setPref = (k, v) => { try { localStorage.setItem(`huelite.${k}`, v); } catch { /* private window */ } };
@@ -2556,12 +2571,25 @@ function renderSolve(screen, action) {
   // leads the controls
   const readoutBeside = layout.side && !layout.short;   // a short screen needs every pixel for the preview
   const summary = [ramp, h("p", { class: "meta" }, "reachable tones, bottom layer to top")];
+  // The controls are split in three tabs. Every group stays in the page (the other tabs are only hidden),
+  // so the live updates keep reaching them.
+  const TAB_OF = { "filament colours": "colours", "highlights": "colours",
+    "colour reach": "fitting", "colour tolerance": "fitting", "tones and dither": "fitting", "detail": "fitting",
+    "foundations": "thickness", "border": "thickness", "summary": "thickness", "thickness": "thickness", "layers": "thickness" };
+  const solveTabs = chipGroup([{ key: "colours", label: "colours" }, { key: "fitting", label: "fitting" }, { key: "thickness", label: "thickness & edge" }],
+    solveTab, (k) => {
+      solveTab = k;
+      const c = screen.querySelector(".pane.ctrl");
+      c.dataset.tab = k; c.scrollTop = 0;
+      requestAnimationFrame(() => rail?.update());
+    });
   screen.append(
     pane("view",
-      h("div", { class: "view-bar" }, viewChips, lightChip, layout.side ? null : bigButton()),
+      h("div", { class: "view-bar" }, viewChips, lightChip, layout.side ? null : viewSizeButton(), layout.side ? null : bigButton()),
       frame(null, view),
       h("div", { class: "below-view" }, summary, readoutBeside ? readout : null)),
     pane("ctrl boxed",
+      solveTabs,
       head("foundations"),
       sub("gentle slopes between colour levels, so each layer has something to sit on. 0.05 is the usual."),
       // 0-100 on the slider = 0.000-0.100 mm: the 0.01-0.05 that prints well is most of its travel
@@ -2648,6 +2676,12 @@ function renderSolve(screen, action) {
         onchange: (v) => { s.base_layers = Math.max(2, solve.layersForMm(v, s.layer_height_mm)); queue(); } })),
   );
 
+  const ctrlPane = screen.querySelector(".pane.ctrl");
+  ctrlPane.dataset.tab = solveTab;
+  ctrlPane.querySelectorAll(".ctrl-inner > .group").forEach((g, i) => {
+    if (i === 0) { g.dataset.tab = "all"; g.classList.remove("box"); g.classList.add("tabs-group"); return; }
+    g.dataset.tab = TAB_OF[g.querySelector(".section-head")?.textContent.replace(/^\[ | \]$/g, "")] || "colours";
+  });
   action.append(
     h("button", { class: "btn ghost", onclick: () => go("prep") }, "back to prep"),
     h("button", { class: "btn primary", onclick: () => commitSolve() }, "next: back  →"),
