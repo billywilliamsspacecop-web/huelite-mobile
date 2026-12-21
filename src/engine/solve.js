@@ -114,6 +114,14 @@ export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1, bias 
         if (bias) d *= bias[k];
         if (d < bestD) { bestD = d; best = k; }
       }
+      // Solid bands repeat one colour for every layer of a band, so a pixel that matches it exactly
+      // ties across all of them, and the first (lowest) one won: a 7-layer white band printed only
+      // 2 layers of white, see-through over the colour under it, and the layers setting did nothing.
+      // Take the top of the tie so the pixel gets the whole band. The first filament's run is left
+      // alone: nothing sits under it, and it would only lift every dark pixel for no reason.
+      if (best > 0 && !(L[best * 3] === L[0] && L[best * 3 + 1] === L[1] && L[best * 3 + 2] === L[2])) {
+        while (best + 1 < n && L[best * 3 + 3] === L[best * 3] && L[best * 3 + 4] === L[best * 3 + 1] && L[best * 3 + 5] === L[best * 3 + 2]) best++;
+      }
       out[p] = best;
     }
   }
