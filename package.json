@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "ios": "vite build && npx cap sync ios && npx cap open ios",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "bash scripts/deploy.sh",
+    "test": "node tests/presets.test.mjs && node tests/bookmark.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.0.0",

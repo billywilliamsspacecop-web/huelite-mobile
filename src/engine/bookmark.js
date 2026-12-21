@@ -23,6 +23,24 @@ function wrap(ctx, text, maxW) {
   return lines;
 }
 
+/** Draw on a see-through layer with `draw(ctx)`, then set each pixel it covers at least half of to `colour`
+ *  (2026-12-21). Drawing text straight onto the front left grey edge pixels, and the final snap sent those to
+ *  whichever filament was nearest, often the line colour: blue specks round white words. */
+export function stampCoverage(alpha, d, colour) {
+  for (let p = 0, i = 0; p < alpha.length; p++, i += 4) if (alpha[p] >= 128) { d[i] = colour[0]; d[i + 1] = colour[1]; d[i + 2] = colour[2]; d[i + 3] = 255; }
+}
+function stamp(ctx, w, h, colour, draw) {
+  const layer = document.createElement("canvas");
+  layer.width = w; layer.height = h;
+  const lc = layer.getContext("2d", { willReadFrequently: true });
+  draw(lc);
+  const src = lc.getImageData(0, 0, w, h).data, alpha = new Uint8Array(w * h);
+  for (let p = 0; p < alpha.length; p++) alpha[p] = src[p * 4 + 3];
+  const img = ctx.getImageData(0, 0, w, h);
+  stampCoverage(alpha, img.data, colour);
+  ctx.putImageData(img, 0, 0);
+}
+
 /** Draw the front. `filaments` is the project's [{ slot, hex }]; px = mm per pixel.
  *  Returns { canvas, textBottomMm } (where the text ends, so a slider can show room left). */
 export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {}) {
@@ -50,14 +68,14 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
   }
 
   // a frame line round the front, flush with everything else
-  if (bm.frame_mm > 0) {
+  if (bm.frame_mm > 0) stamp(ctx, w, h, pal[1], (c) => {
     const lw = bm.frame_mm / px, inset = 1.8 / px + lw / 2;
-    ctx.strokeStyle = hexOf(bm.art_slot); ctx.lineWidth = lw; ctx.lineJoin = "round";
+    c.strokeStyle = "#000"; c.lineWidth = lw; c.lineJoin = "round";
     const r = Math.max(0, 3 / px - inset);
-    ctx.beginPath();
-    ctx.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, r);
-    ctx.stroke();
-  }
+    c.beginPath();
+    c.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, r);
+    c.stroke();
+  });
 
   // the verse: the reference on top, the verse under it, centred, on a clear patch of the background colour
   let textBottom = 0;
@@ -67,24 +85,28 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
     ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
     ctx.font = font(1.12, 800);
     const refLines = bm.ref.trim() ? wrap(ctx, bm.ref.trim(), maxW) : [];
-    ctx.font = font(1, 700);
+    ctx.font = font(1, 800);
     const verseLines = bm.verse.trim() ? wrap(ctx, bm.verse.trim(), maxW) : [];
-    const items = [...refLines.map((t) => ({ t, m: 1.12, wt: 800 })), ...verseLines.map((t) => ({ t, m: 1, wt: 700 }))];
+    const items = [...refLines.map((t) => ({ t, m: 1.12, wt: 800 })), ...verseLines.map((t) => ({ t, m: 1, wt: 800 }))];
     const gap = size * 0.28;
     let y = bm.text_y / px;
     const top = y;
     for (const it of items) { y += size * it.m * 1.18 + gap; }
     const bottom = y;
-    // clear patch behind the block
+    // clear patch behind the block, on whole pixels so its edges stay the background colour
+    const y0 = Math.max(0, Math.floor(top - size * 0.35)), y1 = Math.min(h, Math.ceil(bottom + size * 0.2));
     ctx.fillStyle = hexOf(bm.bg_slot);
-    ctx.fillRect(margin * 0.5, Math.max(0, top - size * 0.35), w - margin, Math.min(h, bottom + size * 0.2) - Math.max(0, top - size * 0.35));
-    ctx.fillStyle = hexOf(bm.text_slot);
-    y = top;
-    for (const it of items) {
-      ctx.font = font(it.m, it.wt);
-      ctx.fillText(it.t, w / 2, y, maxW);
-      y += size * it.m * 1.18 + gap;
-    }
+    ctx.fillRect(Math.floor(margin * 0.5), y0, Math.ceil(w - margin), y1 - y0);
+    // the words: drawn on their own layer, then set in the text colour wherever they cover half a pixel
+    stamp(ctx, w, h, pal[2], (c) => {
+      c.textAlign = "center"; c.textBaseline = "top"; c.fillStyle = "#000";
+      let yy = top;
+      for (const it of items) {
+        c.font = font(it.m, it.wt);
+        c.fillText(it.t, w / 2, yy, maxW);
+        yy += size * it.m * 1.18 + gap;
+      }
+    });
     textBottom = bottom * px;
   }
 
@@ -101,4 +123,24 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
   }
   ctx.putImageData(img, 0, 0);
   return { canvas, textBottomMm: textBottom, thinnestMm: thin };
+}
+
+/** Heights for a drawn front (2026-12-21): every pixel is exactly one filament's colour (renderFront snaps them),
+ *  so each takes the top layer of that filament's band, with no colour matching, blending or dither in between.
+ *  Matching by colour, as for a photo, averaged letter edges into in-between shades that printed as specks of
+ *  the middle filament on the white words. bands: solve.bandsOf(s); bandEnd(slot): solve.bandEndLayer(bands, slot). */
+export function exactHeights(rgba, w, h, bands, bandEnd) {
+  const used = bands.filter((b) => (b.band_layers | 0) > 0);
+  const pal = used.map((b) => ({ c: rgb(b.hex), z: bandEnd(b.slot) }));
+  const out = new Uint16Array(w * h);
+  if (!pal.length) return out;
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
+    let best = pal[0], bd = Infinity;
+    for (const q of pal) {
+      const dr = rgba[i] - q.c[0], dg = rgba[i + 1] - q.c[1], db = rgba[i + 2] - q.c[2], d = dr * dr + dg * dg + db * db;
+      if (d < bd) { bd = d; best = q; }
+    }
+    out[p] = best.z;
+  }
+  return out;
 }

@@ -75,7 +75,7 @@ export const SIZE_PRESETS = [
   { key: "brick", label: "The Brick", w: 75, h: 115, frame: 7, detail_mm: 0.3 },
   // The bookmark: a thin print for line art and words, 2-3 colours. No picture border (the print is the
   // 50 x 100), a slim rim, and a much thinner print: total_mm / min_mm replace the usual 4 / 2.5 while it is picked.
-  { key: "bookmark", label: "Bookmark", w: 50, h: 100, detail_mm: 0.3, thickness: { total_mm: 2, min_mm: 1 }, rim_mm: 3 },
+  { key: "bookmark", label: "Bookmark", w: 50, h: 125, detail_mm: 0.3, thickness: { total_mm: 2, min_mm: 1 }, rim_mm: 3 },
   { key: "block", label: "The Block", w: 150, h: 150 },
   { key: "signature", label: "The Signature", w: 200, h: 200 },
   // bigger than the plate: printed in jigsaw pieces (engine/tiles.js)
@@ -101,6 +101,27 @@ export function applyPresetSolve(sv, key, was = null) {
     sv.border = { ...(sv.border || {}), width_mm: 7 };
   }
 }
+/** Picking a size on Prep: what it changes on the project's Prep and Solve (moved here from main.js, 2026-12-21,
+ *  unchanged, so switching sizes back and forth can be tested). was: the size before, when p.preset is already key.
+ *  Returns the preset, or null for "custom". */
+export function switchPreset(project, key, was = project.prep.preset) {
+  const p = project.prep, sv = project.solve;
+  p.preset = key;
+  applyPresetSolve(sv, key, was);
+  const pre = SIZE_PRESETS.find((x) => x.key === key) || null;
+  if (pre) p.tiled = !!pre.tiled;
+  // the size picks the Detail it starts with, unless Detail was set by hand to something else
+  if (pre && [0.3, 0.45].includes(sv.detail_mm)) sv.detail_mm = presetDetail(key);
+  if (pre?.tiled) {
+    // big thin pieces warp: start them thicker (Solve › thickness can change it)
+    const t = sv.thickness = sv.thickness || {};
+    t.min_mm = Math.max(t.min_mm || 0, 2.5);
+    t.total_mm = Math.max(t.total_mm || 0, 4.5);
+  }
+  if (pre) p.physical_width_mm = presetSize(pre).w;
+  return pre;
+}
+
 export const BOOKMARK_DEFAULTS = {
   on: false,            // false = the bookmark is cut from a photo as usual
   design: "",           // line-art design id ("" = no design)
@@ -111,7 +132,7 @@ export const BOOKMARK_DEFAULTS = {
   text_y: 5,            // gap above the text, in mm
   frame_mm: 0,          // a frame line round the front, inset from the edge (0 = none)
   flat: true,           // true = one flat top (colours inlaid in its top layers); false = stacked relief
-  inlay: 6,             // layers of colour in the flat top
+  inlay: 10,            // layers of colour in the flat top (10 x 0.08 mm: white needs this much to hide the dark under it)
   bg_slot: 1, art_slot: 2, text_slot: 3,
 };
 

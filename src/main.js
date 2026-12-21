@@ -16,8 +16,8 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid, copySettings, presetSize, applyPresetSolve, cleanBookmark, BOOKMARK_DEFAULTS } from "./state.js";
-import { renderFront } from "./engine/bookmark.js";
+import { uuid, copySettings, presetSize, applyPresetSolve, switchPreset, cleanBookmark, BOOKMARK_DEFAULTS } from "./state.js";
+import { renderFront, exactHeights } from "./engine/bookmark.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourRuleSheet, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -1093,21 +1093,9 @@ function renderPrep(screen, action) {
   ], p.preset, (key) => {
     const was = p.preset;
     setPreset(key);
-    applyPresetSolve(app.project.solve, key, was);
-    const pre = SIZE_PRESETS.find((x) => x.key === key);
-    if (pre) p.tiled = !!pre.tiled;
-    // the size picks the Detail it starts with, unless Detail was set by hand to something else
-    const sv = app.project.solve;
-    if (pre && [0.3, 0.45].includes(sv.detail_mm)) sv.detail_mm = presetDetail(key);
-    if (pre?.tiled) {
-      // big thin pieces warp: start them thicker (Solve › thickness can change it)
-      const t = app.project.solve.thickness = app.project.solve.thickness || {};
-      t.min_mm = Math.max(t.min_mm || 0, 2.5);
-      t.total_mm = Math.max(t.total_mm || 0, 4.5);
-    }
+    const pre = switchPreset(app.project, key, was);   // state.js: what the size changes on Prep and Solve
     if (pre) {
       const whole = presetSize(pre);
-      p.physical_width_mm = whole.w;
       if (widthField) widthField.querySelector("input").value = String(whole.w);
       cropper?.setAspect(whole.w / whole.h);
       const fresh = aspectChips(); aspectRow.replaceWith(fresh); aspectRow = fresh;
@@ -2233,7 +2221,11 @@ function solveImage({ data, mask, w, h }) {
   });
   const f = solve.detailBlock(s.detail_mm ?? 0, mm / Math.max(1, w));
   let heights;
-  if (f > 1) {
+  if (bookmarkFront(app.project.prep)) {
+    // a drawn bookmark front: exact colours, every pixel (0.125 mm), no blocks or dither (engine/bookmark.exactHeights)
+    const bands = solve.bandsOf(s);
+    heights = exactHeights(photo, w, h, bands, (slot) => solve.bandEndLayer(bands, slot));
+  } else if (f > 1) {
     // solve in print-sized blocks, then spread them back over the pixels (see solve.detailBlock)
     const sm = solve.blockAverage(photo, mask, w, h, f);
     heights = solve.blockExpand(solve.solveHeights(sm.data, sm.w, sm.h, lut, dith), sm.w, sm.h, f, w, h);
@@ -3503,7 +3495,8 @@ function modelArgs() {
   const { heights, w, h: hh } = app.solved;
   const ab = artBorderPlan();
   return { heights, w, h: hh, mask: app.prepped.mask, physicalW: mm, layerH: lh, baseLayers,
-           filaments: solve.bandsOf(s), detail: exportOpts.detail, name: app.project.name,
+           // a drawn bookmark front exports every pixel, so the words keep their smooth edges (no 0.2 mm cells)
+           filaments: solve.bandsOf(s), detail: bookmarkFront(app.project.prep) ? "fine" : exportOpts.detail, name: app.project.name,
            ring: ab ? { widthMm: ab.widthMm, layers: ab.bodyLayers } : null,
            // a bookmark with a drawn front: one flat top, the colours inlaid in its top layers
            flat: bookmarkFront(app.project.prep) && app.project.prep.bookmark.flat ? { inlayLayers: app.project.prep.bookmark.inlay } : null };
