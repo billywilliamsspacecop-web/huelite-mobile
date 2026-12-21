@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Back-plate art: before and after</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #14161a; color: #e8e8e8; font: 14px/1.4 system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: #1b1e24; padding: 10px 14px; border-bottom: 1px solid #2b2f38; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  label { display: flex; gap: 6px; align-items: center; color: #aab; }
+  select, input { background: #0e1013; color: #eee; border: 1px solid #3a3f4b; border-radius: 6px; padding: 4px 6px; }
+  .sum { color: #9fb; margin-left: auto; }
+  main { padding: 14px; display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 14px; }
+  .row { background: #1b1e24; border: 1px solid #2b2f38; border-radius: 10px; padding: 10px; }
+  .row h3 { margin: 0 0 8px; font-size: 14px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .tag { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: #2b2f38; }
+  .tag.same { background: #24402c; color: #9e9; } .tag.redone { background: #3b3820; color: #ee9; }
+  .tag.added { background: #1f3d3d; color: #9ee; }
+  .tag.new { background: #20384b; color: #9cf; } .tag.gone { background: #4b2020; color: #f99; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pair figure { margin: 0; }
+  .pair figcaption { font-size: 11px; color: #889; margin-top: 3px; display: flex; justify-content: space-between; }
+  canvas { width: 100%; aspect-ratio: 1; background: #111; border-radius: 6px; display: block; }
+  .removed { aspect-ratio: 1; display: grid; place-items: center; background: #2a1717; border-radius: 6px; color: #f99; text-align: center; padding: 10px; }
+  .warn { color: #f99; }
+  .picks { display: flex; gap: 6px; margin-top: 8px; }
+  .picks button { flex: 1; background: #0e1013; color: #cdd; border: 1px solid #3a3f4b; border-radius: 6px; padding: 6px 4px; font: inherit; cursor: pointer; }
+  .picks button.on.mine { background: #3b2f10; border-color: #e0b040; color: #fd9; }
+  .picks button.on.yours { background: #17361f; border-color: #4caf6a; color: #9f9; }
+  .picks button.on.work { background: #35202e; border-color: #c06090; color: #f9c; }
+  #copy { background: #20384b; color: #cfe; border: 1px solid #3a6a8a; border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+</style></head><body>
+<header>
+  <h1>Back-plate art: old art | new art</h1>
+  <label>Theme <select id="theme"></select></label>
+  <label>Show <select id="show"><option value="all">everything</option><option value="changed">only what changed</option><option value="gone">only removed</option></select></label>
+  <label>Seed <input id="seed" type="number" value="1" min="1" max="99" style="width:56px"></label>
+  <label>Line weight <input id="ls" type="range" min="0.6" max="2.2" step="0.1" value="1"><span id="lsv">1.0</span></label>
+  <button id="copy" type="button">Copy my picks</button>
+  <span class="sum" id="sum"></span>
+</header>
+<main id="grid"></main>
+
+<script>window.__GALLERY = true;</script>
+<script src="backplate-art.js"></script>
+<script>
+  // keep the originals: fixes replace each design's drawing in place
+  window.BEFORE = PBArt.designs.map((d) => ({ id: d.id, name: d.name, group: d.group, multi: d.multi, draw: d.draw, note: d.note }));
+</script>
+<script src="fixes/load.js"></script>
+<script>
+  const P = PBArt, $ = (id) => document.getElementById(id);
+  const nowById = new Map(P.designs.map((d, i) => [d.id, { d, i }]));
+  const origIndex = new Map(P.designs.map((d, i) => [d.id, i]));
+  const items = BEFORE.filter((b) => !b.multi).map((b) => {
+    const now = nowById.get(b.id);
+    let state = "gone";
+    if (now && !now.d.hidden) state = now.d.draw === b.draw ? "same" : (now.d.name !== b.name ? "new" : "redone");
+    return { b, now, state };
+  });
+  // designs added since the original library (copies): no "before"
+  for (const [i, d] of P.designs.entries()) if (!BEFORE.some((b) => b.id === d.id)) items.push({ b: { id: d.id, name: d.name, group: d.group, draw: null }, now: { d, i }, state: "added" });
+  const groups = [...new Set(items.map((x) => x.b.group))];
+  $("theme").innerHTML = groups.map((g) => `<option>${g}</option>`).join("");
+  const label = { added: "added", same: "kept as it was", redone: "redrawn", new: "new subject", gone: "removed" };
+
+  // draw the original of a design: temporarily point its slot at the old drawing
+  function drawBefore(ctx, item, o) {
+    const slot = P.designs.findIndex((d) => d.id === item.b.id), tmp = { id: item.b.id, name: item.b.name, group: item.b.group, draw: item.b.draw };
+    const at = slot >= 0 ? slot : P.designs.length; const had = P.designs[at];
+    P.designs[at] = tmp;
+    try { return P.render(ctx, at, o); } finally { if (had) P.designs[at] = had; else P.designs.length = at; }
+  }
+  function paint(canvas, fn, px) {
+    canvas.width = canvas.height = px; const ctx = canvas.getContext("2d"); ctx.setTransform(px / 200, 0, 0, px / 200, 0, 0);
+    return fn(ctx);
+  }
+  const KEY = "pb-art-picks-v2";
+  const PREFILL = /*PREFILL*/null;
+  let PICKS = null;
+  try { const raw = localStorage.getItem(KEY); if (raw) PICKS = JSON.parse(raw); } catch (e) { PICKS = null; }
+  if (!PICKS) { PICKS = JSON.parse(JSON.stringify(PREFILL || {})); try { localStorage.setItem(KEY, JSON.stringify(PICKS)); } catch (e) {} }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(PICKS)); } catch (e) {} };
+  const byId = new Map(items.map((x) => [x.b.id, x]));
+  function tally() {
+    let m = 0, y = 0, w = 0; for (const p of Object.values(PICKS)) { if (p.v === "mine") m++; if (p.v === "yours") y++; if (p.w) w++; }
+    $("copy").textContent = `Copy my picks (${m} old art, ${y} new art, ${w} needs work)`;
+  }
+  $("copy").onclick = async () => {
+    const lines = [], name = (id) => `${byId.get(id)?.b.group}/${id}`;
+    const ids = Object.keys(PICKS).filter((id) => byId.has(id));
+    for (const [label, f] of [["OLD ART", (p) => p.v === "mine"], ["NEW ART", (p) => p.v === "yours"], ["NEEDS WORK", (p) => p.w]]) {
+      const l = ids.filter((id) => f(PICKS[id])); if (l.length) lines.push(label + ": " + l.map(name).join(", "));
+    }
+    const txt = lines.join("\n") || "(no picks yet)";
+    try { await navigator.clipboard.writeText(txt); $("copy").textContent = "Copied. Paste it to Claude."; } catch (e) { prompt("Copy this:", txt); }
+    setTimeout(tally, 2500);
+  };
+  tally();
+  function build() {
+    const g = $("theme").value, mode = $("show").value, seed = +$("seed").value || 1, ls = +$("ls").value;
+    $("lsv").textContent = ls.toFixed(1);
+    const o = { seed, ls, ink: "#f4f4f4", bg: "#111", step: 0.8, margin: 5, zoom: 1, px: 0, py: 0 };
+    const list = items.filter((x) => x.b.group === g && (mode === "all" || (mode === "changed" && x.state !== "same") || (mode === "gone" && x.state === "gone")));
+    const count = (s) => items.filter((x) => x.b.group === g && x.state === s).length;
+    $("sum").textContent = `${g}: ${count("same")} kept, ${count("redone") + count("new")} redrawn, ${count("gone")} removed`;
+    const grid = $("grid"); grid.replaceChildren();
+    for (const it of list) {
+      const row = document.createElement("div"); row.className = "row";
+      const title = it.state === "same" ? it.b.name : it.state === "gone" ? it.b.name : (it.now.d.name === it.b.name ? it.b.name : `${it.b.name} → ${it.now.d.name}`);
+      row.innerHTML = `<h3>${title} <span class="tag ${it.state}">${label[it.state]}</span> <span class="tag">${it.b.id}</span></h3><div class="pair"><figure></figure><figure></figure></div>`;
+      const [fa, fb] = row.querySelectorAll("figure");
+      const ca = document.createElement("canvas"); fa.append(ca);
+      let ta = NaN, tb = NaN;
+      if (it.state !== "added") { try { ta = paint(ca, (ctx) => drawBefore(ctx, it, o), 420); } catch (e) { ta = NaN; } } else { ca.replaceWith(Object.assign(document.createElement("div"), { className: "removed", textContent: "new design (no original)" })); }
+      fa.insertAdjacentHTML("beforeend", `<figcaption><span>old art</span><span>${isFinite(ta) ? ta.toFixed(2) + " mm thinnest" : ""}</span></figcaption>`);
+      if (it.now && it.state !== "gone") {
+        const cb = document.createElement("canvas"); fb.append(cb);
+        try { tb = paint(cb, (ctx) => P.render(ctx, it.now.i, o), 420); } catch (e) { fb.insertAdjacentHTML("beforeend", `<div class="warn">error: ${e.message}</div>`); }
+        fb.insertAdjacentHTML("beforeend", `<figcaption><span>new art</span><span class="${tb < 0.6 ? "warn" : ""}">${isFinite(tb) ? tb.toFixed(2) + " mm thinnest" : ""}</span></figcaption>`);
+      } else fb.innerHTML = `<div class="removed">removed<br>(could not be made good enough)</div>`;
+      const pk = document.createElement("div"); pk.className = "picks";
+      const id = it.b.id, cur = () => PICKS[id] || (PICKS[id] = {});
+      const paintBtns = () => { const p = PICKS[id] || {}; pk.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.k === "work" ? !!p.w : p.v === x.dataset.k)); };
+      for (const [k, t] of [["mine", "old art"], ["work", "needs work"], ["yours", "new art"]]) {
+        const b = document.createElement("button"); b.type = "button"; b.textContent = t; b.dataset.k = k; b.className = k;
+        b.onclick = () => {
+          const p = cur();
+          if (k === "work") p.w = p.w ? undefined : true; else p.v = p.v === k ? undefined : k;
+          if (!p.v && !p.w) delete PICKS[id];
+          save(); paintBtns(); tally();
+        };
+        pk.append(b);
+      }
+      paintBtns();
+      row.append(pk);
+      grid.append(row);
+    }
+  }
+  for (const id of ["theme", "show", "seed", "ls"]) $(id).addEventListener("input", build);
+  const q = new URLSearchParams(location.search); if (q.get("theme")) $("theme").value = q.get("theme"); if (q.get("show")) $("show").value = q.get("show");
+  build();
+</script></body></html>

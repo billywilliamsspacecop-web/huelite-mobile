@@ -12,6 +12,7 @@
 // get thicker, never thinner.
 
 import "../../backplate-art/backplate-art.js";
+import "../../backplate-art/fixes/index.js";   // redrawn designs, and the ones dropped
 
 const P = globalThis.PBArt;
 const CANVAS_MM = P.W;           // 200
@@ -20,7 +21,7 @@ const CANVAS_MM = P.W;           // 200
  *  (flagged `multi` by the generator: palette bands and blends) are left out
  *  until the app can print more than one ink on the back; drawn in one ink
  *  they would be solid blocks. */
-export const DESIGNS = P.designs.filter((d) => !d.multi).map(({ id, name, note, group }) => ({ id, name, note, group }));
+export const DESIGNS = P.designs.filter((d) => !d.multi && !d.hidden).map(({ id, name, note, group }) => ({ id, name, note, group }));
 /** Themes, in the generator's order. */
 export const GROUPS = [...new Set(DESIGNS.map((d) => d.group))];
 export const WEIGHT_MIN = 0.6, WEIGHT_MAX = 2.2;
@@ -28,7 +29,7 @@ export const WEIGHT_MIN = 0.6, WEIGHT_MAX = 2.2;
 export const ZOOM_MIN = 0.5, ZOOM_MAX = 3, SHIFT_MAX = 100;
 
 const indexOf = (id) => P.designs.findIndex((d) => d.id === id);
-export const designById = (id) => DESIGNS[indexOf(id)] || null;
+export const designById = (id) => DESIGNS.find((d) => d.id === id) || null;
 
 /** How printable the thinnest line is on a 0.4 mm nozzle. 0.6 mm is what the
  *  business-card test prints showed survives the first layer (backart.js). */

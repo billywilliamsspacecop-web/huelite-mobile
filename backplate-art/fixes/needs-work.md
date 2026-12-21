@@ -1,0 +1,62 @@
+# Back-plate designs the owner marked "needs work / undecided"
+The redraw stays live until reworked. Notes are the owner's words.
+
+- tubes (Printer, "Tube bundle", was "PTFE tubes"): blend the two. The original has the look the owner likes but you cannot tell what it is; the redraw clearly reads as printer parts. Aim for the original's style that still reads at a glance as PTFE tubing / printer hardware.
+- ichthys (Faith, "Fish tiles"): DONE via fixes/touchups.js: the one extra-bold fish was removed, all fish identical, direction alternates by row. Owner to confirm.
+- anchor-hope (Faith, new design "Anchor of hope"): IN PROGRESS. Owner: too simple; make it a real badge, water more obvious, tiny sky behind, thicker anchor.
+- wheat (Faith, "Wheat field"): IN PROGRESS. Owner: keep the redraw's sheaf composition, but use the original's wheat drawing style, and add more wheat (the sheaf base was too thin).
+- trinity (Faith, "Trinity rings", was "Three in one"): IN PROGRESS. Owner likes the simple redraw but wants a dot/cross in each circle and one in the middle.
+- drift (Feathers, "Drifting feathers", original restored): IN PROGRESS. Owner likes it a lot; wants a few bigger feathers and smaller ones here and there (more size variety).
+- rain (Weather, "Rainfall", original restored): IN PROGRESS. Owner: keep the look; fix the slight cut-off at top and bottom, add a ground/puddle for the rain to land in.
+- snow (Weather, "Snowflakes", original restored): IN PROGRESS. Owner: flakes look great but sit only in the middle; add many smaller flakes or dots elsewhere for the rest of the snowfall.
+- lightning (Weather, original restored): IN PROGRESS. Owner: looks good, but the main bolts are drawn double-layered (echo lines); make each a single line.
+- blossom (Weather, "Blossom branch"): IN PROGRESS. Owner: the redraw's wiggly branch and thickness with the original's flower setup.
+- longship (Boats, original restored): IN PROGRESS. Owner: sit a little lower in the water and move the water lines to suit.
+- wake (Boats, "Boat wake", original restored): IN PROGRESS. Owner: the wake is cut off at the top; run it to the boat and taper inwards.
+
+## Questions to ask the owner at the end (they asked me to hold questions until then)
+- eyes, drift, rain, snow, lightning, longship, wake: what specifically is wrong (they said "needs work" only)?
+- ark (Bible, "Noah's ark", original restored): IN PROGRESS. Owner: the rainbow must connect to the water.
+- bush (Bible, "Burning bush", original restored): IN PROGRESS. Owner: likes the bush a lot but you cannot tell it is on fire.
+- open-scroll, olive-wreath (Bible): added as extra designs, copies of the redraws; no rework requested.
+- binary (Tech, "Binary rain"): IN PROGRESS. Owner: original design they like, with the binary numbers in it.
+- network (Tech, "Network"): IN PROGRESS. Owner: split the difference between the original and the more spread-out redraw. The original is liked but clunky, two clusters stuck together; the redraw was more spread out. Aim for the original's look with a more spread-out layout.
+- sprites (Tech, "Pixel sprites", original restored): IN PROGRESS. Owner: some lines overlap the pixels; fix that.
+- guardian (Angels, "Praying angel", redraw live; original was "Guardian"): needs work. The owner does not love either the original or the redraw, so it needs a fresh take.
+- saturn (Space, "Saturn", was "Ringed planet"): keep the redraw, but needs work. No details given yet.
+- moon (Space, "Moon"): IN PROGRESS. Owner: keep the redraw, but it does not read as a moon (looks like a planet); make it clearly a moon.
+- rocket (Space, "Rocket", was "Launch"): keep the redraw, but needs work.
+- galaxy (Space, "Spiral galaxy", original restored): needs work.
+- eclipse (Space, "Total eclipse", original restored): needs work.
+- comets (Space, "Comet shower", original restored): needs work.
+- phases (Space, "Moon Phases"): keep the redraw, but needs work.
+- mjolnir (Nordic, "Mjolnir"): IN PROGRESS. Owner: the original looks stagnant, the redraw is too clip-art; combine or split the difference. (Removed from keep-mine.js so the blend in set-1.js goes live.)
+- stave (Nordic, "Stave church", original restored; the redraw was a longship): no rework requested.
+- whale (Sea Life, redraw kept): needs work.
+- jelly (Sea Life, "Jellyfish", original restored): needs work. No details yet.
+- coral (Sea Life, "Coral garden", original restored): IN PROGRESS. Owner: clunky; does not read as a coral reef or garden (just little plants and tiny coral sticking up).
+- nautilus (Sea Life, redraw kept): IN PROGRESS. Owner: likes it a lot but it does not look underwater.
+- turtle (Sea Life, "Sea turtle", original restored): IN PROGRESS. Owner: not cute enough.
+- shark (Sea Life, redraw kept): IN PROGRESS. Owner: pretty bad, needs to be cuter.
+- starfish (Sea Life, original restored): IN PROGRESS. Owner: loves it; some dots stick out past the arms, fix that.
+- oak (Woodland, "Old oak", original restored): IN PROGRESS. Owner: looks good; add more grass on the ground and more trees in the background.
+- trail (Woodland, "Forest trail", original restored): needs work.
+- log-cabin (Woodland, new design "Log cabin", copied from the redraw of "trail"): needs work.
+- campfire (Woodland, original restored): needs work.
+- canopy (Woodland, original restored; the redraw was a leaf wreath): needs work. The owner does not love either version.
+- guitar (Music, "Acoustic guitar", original restored): IN PROGRESS. Owner: the headstock is cut off at the top; fit the whole guitar.
+- metro (Music, "Metronome", original restored): IN PROGRESS. Owner: a little wider.
+- dragonfly (Insects, original restored): IN PROGRESS. Owner: keep their design; move the wings apart, like the redraw had.
+- ladybug (Insects): IN PROGRESS. Owner: prefers the original design, but the redraw's ladybug looks better; mix the two.
+- bee (Insects, "Bee in a hexagon"): IN PROGRESS. Owner: hexagons extend outward so it sits in a honeycomb, tilt the bee a little, more detail.
+- jar (Insects, "Firefly jar", original restored): IN PROGRESS. Owner: the jar floats above the grass; add depth and a visible ground.
+- scorpion (Desert, original restored): IN PROGRESS. Owner: hard to tell what it is; make it read as a scorpion.
+- pear (Desert, "Prickly pear", original restored): IN PROGRESS. Owner: pretty good, but no ground, floor, grass or dunes.
+- oasis (Desert, original restored): IN PROGRESS. Owner: palm trees float in the water; plant them on the shore, and have dunes around.
+- canyon (Desert, "Canyon", original restored; the redraws had failed and it was dropped): no rework requested.
+- doghouse (Dogs, redraw kept): IN PROGRESS. Owner: likes the look but it is too simple; add detail.
+- fetch (Dogs, "Fetch", original restored): IN PROGRESS. Owner: tennis ball is messed up, stick looks weird, throw motion lines are way off to the left.
+- bridge (Cities, "Suspension bridge", original restored): IN PROGRESS. Owner: it floats slightly above the water; fix that.
+- streetmap (Cities, "Street map", original restored; it had been removed): no rework requested.
+- constel (Space, "Constellations", redraw kept): IN PROGRESS. Owner: add more stars and things in the background.
+- shrooms (Woodland, "Mushrooms", original restored): IN PROGRESS. Owner: they float; put them in grass, and give it a little more realism/depth.
