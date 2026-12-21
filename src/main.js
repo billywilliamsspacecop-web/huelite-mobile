@@ -764,7 +764,16 @@ function render() {
 
   const screen = h("main", { class: "screen" });
   const action = h("div", { class: "action" });
-  ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport, size: renderSize })[app.stage](screen, action);
+  try {
+    ({ prep: renderPrep, solve: renderSolve, back: renderBackStage, export: renderExport, size: renderSize })[app.stage](screen, action);
+  } catch (err) {
+    // A stage that throws used to leave the page empty (black, no way out). Show what broke and keep the
+    // stage buttons, so you can move to another stage and tell us the message.
+    console.error(err);
+    screen.replaceChildren(h("div", { class: "todo" }, h("b", {}, `${STAGE_LABELS[app.stage]} hit a problem`),
+      h("p", {}, "Use the stages button to go to another stage, or ☰ menu to leave the project. Tell Claude this message:"),
+      h("pre", { style: "white-space:pre-wrap;font-size:12px;user-select:text" }, String(err?.stack || err).slice(0, 900))));
+  }
   const folded = !home && app.stage !== "prep";
   if (folded) {
     // beside the first button (Export has its save line above the buttons)
