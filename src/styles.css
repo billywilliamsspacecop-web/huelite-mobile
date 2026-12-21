@@ -1089,3 +1089,9 @@ html[data-side="1"] .rule-sheet { --eyeh: 42dvh; max-height: none; }
 html[data-stage="solve"][data-vs="small"]:not([data-side="1"]) .pane.view { height: 20dvh; }
 html[data-stage="solve"][data-vs="off"]:not([data-side="1"]) .pane.view { height: auto; }
 html[data-stage="solve"][data-vs="off"]:not([data-side="1"]) .pane.view > :not(.view-bar) { display: none; }
+
+/* ---- Bookmark front (Prep, only with the Bookmark size) ---- */
+.bm-box[hidden], .bm-fields[hidden] { display: none; }
+.bm-preview { display: flex; justify-content: center; align-items: center; height: 100%; min-height: 0; }
+.bm-preview canvas { height: 100%; max-height: 100%; width: auto; max-width: 100%; image-rendering: pixelated; border: 1px solid var(--line); }
+.bm-box .val { width: 100%; }

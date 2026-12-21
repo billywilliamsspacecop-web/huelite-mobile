@@ -16,7 +16,8 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid, copySettings, presetSize, applyPresetSolve } from "./state.js";
+import { uuid, copySettings, presetSize, applyPresetSolve, cleanBookmark, BOOKMARK_DEFAULTS } from "./state.js";
+import { renderFront } from "./engine/bookmark.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourRuleSheet, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -46,6 +47,17 @@ const TILE_PX_MM = 0.4;       // a big print's pixel: each 200 mm piece is about
 /** Big prints (The Mural, or a custom size made from it) are cut into pieces. */
 const isTiled = (p = app.project?.prep) => !!p && (p.tiled === true || p.preset === "mural");
 /** The prepped image's long edge in pixels: 800, or for a big print enough for TILE_PX_MM. */
+/** The bookmark's three filaments (background, lines, text) and a spare 4th at 0 layers: 2-3 colours print, a 4th can be switched on in Solve. */
+const BOOKMARK_FILAMENTS = [
+  { slot: 1, name: "", hex: "#101010", td_mm: 0.4, band_layers: 5 },
+  { slot: 2, name: "", hex: "#0B39B5", td_mm: 0.8, band_layers: 4 },
+  { slot: 3, name: "", hex: "#F2F4F0", td_mm: 1.6, band_layers: 4 },
+  { slot: 4, name: "", hex: "#2C7A2E", td_mm: 0.9, band_layers: 0 },
+];
+const bookmarkSize = () => presetSize(SIZE_PRESETS.find((x) => x.key === "bookmark"));
+/** True when this project's picture is the drawn bookmark front, not a photo. */
+const bookmarkFront = (p) => p.preset === "bookmark" && p.bookmark?.on === true;
+
 function outputPx(p = app.project.prep, crop = p.crop) {
   if (!isTiled(p)) return MOBILE_OUTPUT_PX;
   const [, , w, hgt] = crop || [0, 0, 1, 1];
@@ -308,6 +320,28 @@ async function openPhoto(file, setup = null) {
   go("prep");
   await store.putFile(app.project.id, "source", file);
   await persistNow(await thumbBlob(bmp));
+}
+/** A new bookmark: no photo, a drawn front (a line-art design and a verse) in three filaments. */
+async function startBookmark() {
+  try {
+    const first = lineart.DESIGNS[0]?.id || "";
+    const bm = cleanBookmark({ ...BOOKMARK_DEFAULTS, on: true, design: first });
+    const sz = bookmarkSize();
+    const { canvas } = renderFront(bm, BOOKMARK_FILAMENTS, { widthMm: sz.w, heightMm: sz.h, px: 0.125 });
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+    const file = new File([blob], "bookmark-front.png", { type: "image/png" });
+    await openPhoto(file, () => ({ name: "Bookmark", folder: "", prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: {} }));
+    const s = app.project.solve;
+    s.filaments = BOOKMARK_FILAMENTS.map((f) => ({ ...f }));
+    s.colours_seeded = true;       // the colours are the drawing's own: no photo fit
+    s.dither = "none";             // flat colours, no pattern between them
+    app.project.export.back.info = false;   // 50 mm is too narrow for the info block: border only
+    await persistNow();
+    render();
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't start a bookmark");
+  }
 }
 // Three ways in. "image/*" opens the phone's photo gallery (Android's photo
 // picker, iOS's library); capture opens the camera; no accept at all opens the
@@ -1077,6 +1111,7 @@ function renderPrep(screen, action) {
     if (p.crop) updateReadout(p.crop);
     invalidate();
     cropper?.refreshOverlay();
+    syncBm();
   });
   let presetEl = presetRow();
   presetEl.classList.add("presets");
@@ -1250,11 +1285,80 @@ function renderPrep(screen, action) {
     if (bigBefore !== null) document.documentElement.dataset.big = bigBefore;   // leaving mid-lasso
   });
 
+  // ---- bookmark front (only while the Bookmark size is picked): a line-art design and a verse, drawn as the picture
+  const bm = p.bookmark = cleanBookmark(p.bookmark);
+  const bmHost = h("div", { class: "bm-preview" });
+  const bmInfo = h("p", { class: "meta" }, "");
+  const bmOn = () => bookmarkFront(p);
+  let bmTimer = 0;
+  const bmDraw = () => {
+    clearTimeout(bmTimer);
+    bmTimer = setTimeout(() => {
+      if (!bmHost.isConnected || !bmOn()) return;
+      const sz = bookmarkSize();
+      const { canvas, textBottomMm, thinnestMm } = renderFront(bm, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.25 });
+      canvas.className = "preview-out";
+      bmHost.replaceChildren(canvas);
+      const verdict = bm.design ? lineart.thinnestVerdict(thinnestMm) : { level: "ok" };
+      bmInfo.textContent = [
+        textBottomMm ? `text ends ${textBottomMm.toFixed(0)} mm down of ${sz.h} mm` : "no text yet",
+        verdict.level !== "ok" ? `lines: ${verdict.text}` : null,
+      ].filter(Boolean).join(" · ");
+    }, 60);
+  };
+  const bmChanged = () => { invalidate(); bmDraw(); };
+  const bmField = (label, value, o) => rangeField(label, Math.round(value * (o.scale || 1)), {
+    min: o.min, max: o.max, step: o.step || 1, fmt: o.fmt, typeScale: o.scale || 1,
+    oninput: (v) => { o.set(v / (o.scale || 1)); bmChanged(); } });
+  const bmDesigns = h("select", { class: "val", "aria-label": "design", onchange: () => { bm.design = bmDesigns.value; bmChanged(); } },
+    h("option", { value: "" }, "no design"),
+    ...lineart.GROUPS.map((g) => h("optgroup", { label: g },
+      ...lineart.DESIGNS.filter((d) => d.group === g).map((d) => h("option", { value: d.id }, d.name)))));
+  bmDesigns.value = bm.design;
+  const bmBox = h("div", { class: "bm-box" },
+    h("p", { class: "meta hint" }, "the front of the bookmark: a line-art design and a verse, drawn in your filament colours instead of a photo."),
+    chipGroup([{ key: "photo", label: "a photo" }, { key: "design", label: "design + verse" }], bm.on ? "design" : "photo", (k) => {
+      bm.on = k === "design"; syncBm(); invalidate();
+    }),
+    h("div", { class: "bm-fields", hidden: !bm.on },
+      subHead("verse (on the front, at the top)"),
+      h("input", { class: "val", type: "text", maxlength: "80", placeholder: "reference, e.g. John 3:16", value: bm.ref,
+        oninput: (e) => { bm.ref = e.target.value; bmChanged(); } }),
+      h("textarea", { class: "val", rows: "4", maxlength: "600", placeholder: "the verse", style: "width:100%;margin-top:6px",
+        oninput: (e) => { bm.verse = e.target.value; bmChanged(); } }, bm.verse),
+      bmField("text size", bm.text_mm, { min: 25, max: 90, scale: 10, fmt: (v) => `${(v / 10).toFixed(1)} mm`, set: (v) => { bm.text_mm = v; } }),
+      bmField("text position (down from the top)", bm.text_y, { min: 0, max: 60, fmt: (v) => `${v} mm`, set: (v) => { bm.text_y = v; } }),
+      subHead("design"),
+      bmDesigns,
+      bmField("design size", bm.zoom, { min: 50, max: 300, scale: 100, step: 5, fmt: (v) => `${v}%`, set: (v) => { bm.zoom = v; } }),
+      bmField("move across", bm.shift_x, { min: -100, max: 100, fmt: (v) => `${v} mm`, set: (v) => { bm.shift_x = v; } }),
+      bmField("move up / down", bm.shift_y, { min: -100, max: 100, fmt: (v) => `${v} mm`, set: (v) => { bm.shift_y = v; } }),
+      bmField("line weight", bm.weight, { min: 60, max: 220, scale: 100, step: 5, fmt: (v) => `${(v / 100).toFixed(2)}×`, set: (v) => { bm.weight = v; } }),
+      chipGroup([{ key: "normal", label: "as drawn" }, { key: "mirror", label: "mirrored" }], bm.mirror ? "mirror" : "normal", (k) => { bm.mirror = k === "mirror"; bmChanged(); }),
+      h("button", { class: "btn wide gap-top", type: "button", onclick: () => {
+        const back = app.project.export.back;
+        Object.assign(back, { enabled: true, pattern: "design", design: bm.design, zoom: bm.zoom, shift_x: bm.shift_x, shift_y: bm.shift_y, weight: bm.weight });
+        toast("the back now uses this design, at this size and position", 2600);
+      } }, "use this design on the back too"),
+      h("p", { class: "meta hint" }, "colours: background = slot 1, lines = slot 2, text = slot 3 (set in Solve; come back and press next to refresh). slot 4 is off, switch it on in Solve for a fourth colour.")));
+  const bmFrame = frame("bookmark front", bmHost);
+  /** Show the bookmark controls only with the Bookmark size, and its drawing instead of the crop when it is the front. */
+  function syncBm() {
+    const isBm = p.preset === "bookmark", mode = bmOn();
+    bmBox.hidden = !isBm;
+    bmBox.querySelector(".bm-fields").hidden = !bm.on;
+    bmFrame.hidden = !mode;
+    viewChips.hidden = mode;
+    for (const el of [cropHost, resultHost]) { if (el.parentElement) el.parentElement.hidden = mode; }
+    if (mode) bmDraw();
+    else if (cropper) { showView(prepView); requestAnimationFrame(() => cropper?.relayout()); }
+  }
+
   screen.append(
     layout.dual
-      ? pane("view", frame("crop", cropHost), frame("result", resultHost), lassoBar)
+      ? pane("view", frame("crop", cropHost), frame("result", resultHost), bmFrame, lassoBar)
       : pane("view", h("div", { class: "view-bar" }, viewChips, bigButton()),
-          frame(null, cropHost, resultHost), lassoBar),
+          frame(null, cropHost, resultHost), bmFrame, lassoBar),
     pane("ctrl",
       keySliders,
       suggestRow,
@@ -1262,6 +1366,7 @@ function renderPrep(screen, action) {
 
       head("size"),
       presetEl,
+      bmBox,
 
       head("crop"),
       h("div", { class: "row" },
@@ -1298,6 +1403,7 @@ function renderPrep(screen, action) {
       moreBox),
   );
 
+  syncBm();
   action.append(
     h("button", { class: "btn ghost", onclick: () => projectToolsSheet(app.project.id, app.project.name, {
       extra: [["start a new project", "a fresh project with your default settings", () => picker.click()]] }) }, "project ▾"),
@@ -1885,7 +1991,8 @@ function menuNew(screen) {
     h("div", { class: "new-bar" }, head("new project"),
       h("div", { class: "new-alt" },
         h("button", { class: "chip new-src", type: "button", onclick: () => cameraPicker.click() }, icon("camera"), "camera"),
-        h("button", { class: "chip new-src", type: "button", onclick: () => filePicker.click() }, icon("file"), "files"))),
+        h("button", { class: "chip new-src", type: "button", onclick: () => filePicker.click() }, icon("file"), "files"),
+        h("button", { class: "chip new-src", type: "button", onclick: () => startBookmark() }, "bookmark"))),
     h("button", { class: "new-drop", type: "button", onclick: () => picker.click() },
       icon("image"), h("b", {}, "choose a photo"), h("span", { class: "meta" }, "from your gallery")),
     h("p", { class: "meta hint" }, "the gallery opens on its own. camera takes a new photo; files browses Downloads, Drive and other folders. " +
@@ -2028,14 +2135,18 @@ function shapeVerdict(mode, m) {
 }
 
 async function commitPrep(to = "solve") {
-  if (!cropper) return;
   const p = app.project.prep;
+  const drawn = bookmarkFront(p);     // a bookmark's design + verse: drawn in the filaments' colours, no photo to crop
+  if (!cropper && !drawn) return;
   await busy("prepping…", async () => {
-    const out = cropper.output(outputPx(p, cropper.getCrop()));  // keeps transparency if the source had it
+    const sz = bookmarkSize();
+    const out = drawn ? renderFront(p.bookmark, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.125 }).canvas
+      : cropper.output(outputPx(p, cropper.getCrop()));  // keeps transparency if the source had it
+    const crop = drawn ? [0, 0, out.width, out.height] : cropper.getCrop();
     const w = out.width, hh = out.height;
     const ctx = out.getContext("2d", { willReadFrequently: true });
     const data = ctx.getImageData(0, 0, w, hh);
-    const mask = buildMask(data, cropper.getCrop());
+    const mask = buildMask(data, crop);
     if (mask && shape.coverage(mask) < 0.01) {
       toast("The shape left nothing to print", 2600);
       return;
@@ -2043,7 +2154,7 @@ async function commitPrep(to = "solve") {
     shape.flatten(data);
     // same order as the desktop: the outline is cut from the plain crop,
     // then the painting adjustments run on the flattened image
-    const done = imaging.finish(data, p.adjustments);
+    const done = drawn ? data : imaging.finish(data, p.adjustments);   // a drawn front keeps its exact colours
     const prepped = new ImageData(done.data, w, hh);
     ctx.putImageData(prepped, 0, 0);
     app.prepped = { canvas: out, data: prepped, mask, w, h: hh };

@@ -101,6 +101,36 @@ export function applyPresetSolve(sv, key, was = null) {
     sv.border = { ...(sv.border || {}), width_mm: 7 };
   }
 }
+export const BOOKMARK_DEFAULTS = {
+  on: false,            // false = the bookmark is cut from a photo as usual
+  design: "",           // line-art design id ("" = no design)
+  mirror: false,        // flip the design left to right
+  zoom: 1, shift_x: 0, shift_y: 0, weight: 1,
+  ref: "", verse: "",
+  text_mm: 4,           // type size
+  text_y: 5,            // gap above the text, in mm
+  bg_slot: 1, art_slot: 2, text_slot: 3,
+};
+
+/** Tidy a bookmark settings object (from a saved project or a typed value). */
+export function cleanBookmark(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  const num = (v, fb, lo, hi) => (Number.isFinite(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : fb);
+  const slot = (v, fb) => Math.round(num(v, fb, 1, 8));
+  const d = BOOKMARK_DEFAULTS;
+  return {
+    on: o.on === true,
+    design: typeof o.design === "string" ? o.design.replace(/[^a-z0-9_-]/gi, "").slice(0, 40) : "",
+    mirror: o.mirror === true,
+    zoom: num(o.zoom, d.zoom, 0.5, 3), shift_x: num(o.shift_x, 0, -100, 100), shift_y: num(o.shift_y, 0, -100, 100),
+    weight: num(o.weight, 1, 0.6, 2.2),
+    ref: typeof o.ref === "string" ? o.ref.slice(0, 80) : "",
+    verse: typeof o.verse === "string" ? o.verse.slice(0, 600) : "",
+    text_mm: num(o.text_mm, d.text_mm, 2.5, 9), text_y: num(o.text_y, d.text_y, 0, 60),
+    bg_slot: slot(o.bg_slot, 1), art_slot: slot(o.art_slot, 2), text_slot: slot(o.text_slot, 3),
+  };
+}
+
 export const presetSize = (pre) => ({ w: pre.w + 2 * (pre.frame || 0), h: pre.h + 2 * (pre.frame || 0) });
 
 export function defaultData(name) {
@@ -210,6 +240,7 @@ export function sanitizeProject(raw) {
   const adj = obj(p.adjustments);
   out.prep = {
     ...p,
+    bookmark: cleanBookmark(p.bookmark),
     crop,
     rotate_deg: pick(+p.rotate_deg, [0, 90, 180, 270], 0),
     flip_h: p.flip_h === true,
