@@ -109,6 +109,9 @@ export const BOOKMARK_DEFAULTS = {
   ref: "", verse: "",
   text_mm: 4,           // type size
   text_y: 5,            // gap above the text, in mm
+  frame_mm: 0,          // a frame line round the front, inset from the edge (0 = none)
+  flat: true,           // true = one flat top (colours inlaid in its top layers); false = stacked relief
+  inlay: 6,             // layers of colour in the flat top
   bg_slot: 1, art_slot: 2, text_slot: 3,
 };
 
@@ -127,6 +130,7 @@ export function cleanBookmark(raw) {
     ref: typeof o.ref === "string" ? o.ref.slice(0, 80) : "",
     verse: typeof o.verse === "string" ? o.verse.slice(0, 600) : "",
     text_mm: num(o.text_mm, d.text_mm, 2.5, 9), text_y: num(o.text_y, d.text_y, 0, 60),
+    frame_mm: num(o.frame_mm, 0, 0, 4), flat: o.flat !== false, inlay: Math.round(num(o.inlay, 6, 2, 12)),
     bg_slot: slot(o.bg_slot, 1), art_slot: slot(o.art_slot, 2), text_slot: slot(o.text_slot, 3),
   };
 }

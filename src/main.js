@@ -335,6 +335,7 @@ async function startBookmark() {
     s.filaments = BOOKMARK_FILAMENTS.map((f) => ({ ...f }));
     s.colours_seeded = true;       // the colours are the drawing's own: no photo fit
     s.dither = "none";             // flat colours, no pattern between them
+    s.border = { ...s.border, mode: "flush" };   // a flat top has no raised rim; the frame line (Prep) is the border
     app.project.export.back.info = false;   // 50 mm is too narrow for the info block: border only
     await persistNow();
     render();
@@ -1318,7 +1319,9 @@ function renderPrep(screen, action) {
   const bmBox = h("div", { class: "bm-box" },
     h("p", { class: "meta hint" }, "the front of the bookmark: a line-art design and a verse, drawn in your filament colours instead of a photo."),
     chipGroup([{ key: "photo", label: "a photo" }, { key: "design", label: "design + verse" }], bm.on ? "design" : "photo", (k) => {
-      bm.on = k === "design"; syncBm(); invalidate();
+      bm.on = k === "design";
+      if (bm.on && bm.flat) app.project.solve.border = { ...app.project.solve.border, mode: "flush" };   // a flat top has no raised rim
+      syncBm(); invalidate();
     }),
     h("div", { class: "bm-fields", hidden: !bm.on },
       subHead("verse (on the front, at the top)"),
@@ -1335,6 +1338,13 @@ function renderPrep(screen, action) {
       bmField("move up / down", bm.shift_y, { min: -100, max: 100, fmt: (v) => `${v} mm`, set: (v) => { bm.shift_y = v; } }),
       bmField("line weight", bm.weight, { min: 60, max: 220, scale: 100, step: 5, fmt: (v) => `${(v / 100).toFixed(2)}×`, set: (v) => { bm.weight = v; } }),
       chipGroup([{ key: "normal", label: "as drawn" }, { key: "mirror", label: "mirrored" }], bm.mirror ? "mirror" : "normal", (k) => { bm.mirror = k === "mirror"; bmChanged(); }),
+      subHead("top surface"),
+      chipGroup([{ key: "flat", label: "flat top (inlay)", tip: "One flat top: the lines and text are colour swapped into its top layers, so nothing stands up from anything else." },
+                 { key: "relief", label: "stacked relief", tip: "Each colour is its own height, so the text and lines stand up from the background." }],
+        bm.flat ? "flat" : "relief", (k) => { bm.flat = k === "flat"; invalidate(); }),
+      bmField("colour depth (flat top)", bm.inlay, { min: 2, max: 12, fmt: (v) => `${v} layers · ${(v * 0.08).toFixed(2)} mm`, set: (v) => { bm.inlay = v; } }),
+      bmField("frame line (0 = none)", bm.frame_mm, { min: 0, max: 30, scale: 10, fmt: (v) => (v ? `${(v / 10).toFixed(1)} mm` : "none"), set: (v) => { bm.frame_mm = v; } }),
+      h("p", { class: "meta hint" }, "flat top: the print is one even surface, with the text, lines and frame in colour inlaid into the top layers (about 0.5 mm of colour; a light colour on a dark one needs 5 or more layers to cover). the Solve and AR views still draw the stacked version, but the file and the slicer use the flat one."),
       h("button", { class: "btn wide gap-top", type: "button", onclick: () => {
         const back = app.project.export.back;
         Object.assign(back, { enabled: true, pattern: "design", design: bm.design, zoom: bm.zoom, shift_x: bm.shift_x, shift_y: bm.shift_y, weight: bm.weight });
@@ -3491,7 +3501,9 @@ function modelArgs() {
   const ab = artBorderPlan();
   return { heights, w, h: hh, mask: app.prepped.mask, physicalW: mm, layerH: lh, baseLayers,
            filaments: solve.bandsOf(s), detail: exportOpts.detail, name: app.project.name,
-           ring: ab ? { widthMm: ab.widthMm, layers: ab.bodyLayers } : null };
+           ring: ab ? { widthMm: ab.widthMm, layers: ab.bodyLayers } : null,
+           // a bookmark with a drawn front: one flat top, the colours inlaid in its top layers
+           flat: bookmarkFront(app.project.prep) && app.project.prep.bookmark.flat ? { inlayLayers: app.project.prep.bookmark.inlay } : null };
 }
 
 // ---- art border: a band round the print in place of the rim, about half its height, with the

@@ -124,10 +124,12 @@ export function modelGrid({ heights, w, h, mask, physicalW, detail = "standard",
 /** bottomMm > 0 starts the first band that high, leaving the layers under
  *  it to the back-art parts (backart.backParts). */
 export function buildModel({ heights, w, h, mask, physicalW, layerH, baseLayers, filaments,
-                             detail = "standard", name = "HueLite model", bottomMm = 0, ring = null }) {
+                             detail = "standard", name = "HueLite model", bottomMm = 0, ring = null, flat = null }) {
   const baseMm = snappedBaseMm(baseLayers, layerH);
   const { g, inside, rows, cols, cell, widthMm, heightMm } = modelGrid({ heights, w, h, mask, physicalW, detail, ring });
   const x0 = -widthMm / 2;
+  if (flat) return buildFlat({ g, inside, rows, cols, cell, widthMm, heightMm, layerH, baseLayers, bands: bandBounds(filaments),
+                               bottomMm, name, inlayLayers: flat.inlayLayers });
 
   const parts = [];
   for (const band of bandBounds(filaments)) {
@@ -149,6 +151,39 @@ export function buildModel({ heights, w, h, mask, physicalW, layerH, baseLayers,
                  x0 + c1 * cell, (rows - r0) * cell - heightMm / 2, zt);
     }
     parts.push({ name: band.name, extruder: band.slot, boxes: Float32Array.from(boxes) });
+  }
+  const nBoxes = parts.reduce((s, p) => s + p.boxes.length / 6, 0);
+  return { parts, name, stats: { parts: parts.length, triangles: nBoxes * 12, vertices: nBoxes * 8 } };
+}
+
+/** A flat top (the bookmark): one solid slab in the first band's filament, and in its top `inlayLayers`
+ *  layers each pixel takes the colour of the band its height falls in (the same two-colours-in-one-layer
+ *  idea as the back art). Every colour ends at the same height, so nothing stands up from anything else. */
+function buildFlat({ g, inside, rows, cols, cell, widthMm, heightMm, layerH, baseLayers, bands, bottomMm, name, inlayLayers }) {
+  const x0 = -widthMm / 2;
+  const stack = bands.length ? bands[bands.length - 1].end_h : 0;
+  const topLayers = baseLayers + stack;
+  const zTop = snappedBaseMm(topLayers, layerH);
+  const zIn = Math.min(zTop - layerH, Math.max(bottomMm, snappedBaseMm(Math.max(1, topLayers - Math.max(1, inlayLayers | 0)), layerH)));
+  const slotOf = (v) => (bands.find((b) => v > b.start_h && v <= b.end_h) || (v > 0 ? bands[bands.length - 1] : bands[0])).slot;
+  const box = (c0, c1, r0, r1, z0, z1) => [x0 + c0 * cell, (rows - r1) * cell - heightMm / 2, z0, x0 + c1 * cell, (rows - r0) * cell - heightMm / 2, z1];
+  const parts = [];
+  const seen = new Set();
+  for (const band of bands) {
+    if (seen.has(band.slot)) continue;
+    seen.add(band.slot);
+    const boxes = [];
+    const own = new Uint8Array(rows * cols), top = new Float64Array(rows * cols).fill(zTop);
+    let any = false;
+    for (let i = 0; i < own.length; i++) if ((!inside || inside[i]) && slotOf(g.a[i]) === band.slot) { own[i] = 1; any = true; }
+    if (band === bands[0]) {          // the slab under everything, in this filament
+      const slab = new Uint8Array(rows * cols), ztop = new Float64Array(rows * cols).fill(zIn);
+      for (let i = 0; i < slab.length; i++) if (!inside || inside[i]) { slab[i] = 1; any = true; }
+      for (const [c0, c1, r0, r1] of mergeStrips(slab, ztop, cols, rows)) boxes.push(...box(c0, c1, r0, r1, bottomMm, zIn));
+    }
+    if (!any) continue;
+    for (const [c0, c1, r0, r1] of mergeStrips(own, top, cols, rows)) boxes.push(...box(c0, c1, r0, r1, zIn, zTop));
+    if (boxes.length) parts.push({ name: band.name, extruder: band.slot, boxes: Float32Array.from(boxes) });
   }
   const nBoxes = parts.reduce((s, p) => s + p.boxes.length / 6, 0);
   return { parts, name, stats: { parts: parts.length, triangles: nBoxes * 12, vertices: nBoxes * 8 } };

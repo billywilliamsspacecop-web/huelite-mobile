@@ -49,6 +49,16 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
     ctx.putImageData(img, 0, 0);
   }
 
+  // a frame line round the front, flush with everything else
+  if (bm.frame_mm > 0) {
+    const lw = bm.frame_mm / px, inset = 1.8 / px + lw / 2;
+    ctx.strokeStyle = hexOf(bm.art_slot); ctx.lineWidth = lw; ctx.lineJoin = "round";
+    const r = Math.max(0, 3 / px - inset);
+    ctx.beginPath();
+    ctx.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, r);
+    ctx.stroke();
+  }
+
   // the verse: the reference on top, the verse under it, centred, on a clear patch of the background colour
   let textBottom = 0;
   if ((bm.ref || bm.verse).trim()) {

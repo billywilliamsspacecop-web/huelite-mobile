@@ -9,6 +9,7 @@ export const VERSIONS = [
   {
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "Bookmark flat top: the front is now one flat surface. The print is a solid slab and the lines, text and an optional frame line are colour swapped into its top layers (6 layers, about 0.5 mm, adjustable), so nothing stands up from anything else and there is no raised rim. \"Stacked relief\" brings the old stepped look back. The Solve and AR views still draw the stepped version; the 3MF and the slicer use the flat one",
       "Bookmark front: with the Bookmark size picked, Prep gets a section for a line-art design and a verse (reference + text) drawn at the top of the front in your filament colours, with sliders for design size, position, line weight, text size and position, a mirror switch, and a button to use the same design on the back. New projects: the \"bookmark\" button on New project starts one with 3 colours on and a 4th off (set colours in Solve; background = slot 1, lines = slot 2, text = slot 3)",
       "New size: Bookmark, 50 × 100 mm. Picking it makes the print thin (2 mm total, 1 mm thinnest) with a slim 3 mm rim; picking any other size puts the usual 4 / 2.5 mm and 7 mm rim back. Detail starts at 0.3 mm",
       "Solve controls are in three tabs: colours (filaments, order, repeat stack, relief, highlights), fitting (colour reach, tolerance, tones and dither, detail) and thickness & edge (foundations, border, summary, thickness, layers). The preview stays pinned above them",
