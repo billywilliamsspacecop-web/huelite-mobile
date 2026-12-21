@@ -16,7 +16,7 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid, copySettings, presetSize } from "./state.js";
+import { uuid, copySettings, presetSize, applyPresetSolve } from "./state.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourRuleSheet, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -296,6 +296,7 @@ async function openPhoto(file, setup = null) {
     Object.assign(d.export.back, s.back);
   }
   app.project.solve.detail_mm = presetDetail(app.project.prep.preset);
+  applyPresetSolve(app.project.solve, app.project.prep.preset);
   // a transparent PNG almost always means "cut it out"
   if (app.sourceHasAlpha) app.project.prep.shape.mode = "alpha";
   app.prepped = app.proxy = app.solved = null;
@@ -1052,7 +1053,9 @@ function renderPrep(screen, action) {
       tip: x.frame ? `${x.label}: a ${x.w} × ${x.h} mm picture, plus a ${x.frame} mm border all round (${presetSize(x).w} × ${presetSize(x).h} mm in all)` : `${x.label}: ${x.w} × ${x.h} mm` })),
     { key: "custom", label: h("span", { class: "two-line" }, h("b", {}, "custom"), h("span", {}, "any size")) },
   ], p.preset, (key) => {
+    const was = p.preset;
     setPreset(key);
+    applyPresetSolve(app.project.solve, key, was);
     const pre = SIZE_PRESETS.find((x) => x.key === key);
     if (pre) p.tiled = !!pre.tiled;
     // the size picks the Detail it starts with, unless Detail was set by hand to something else

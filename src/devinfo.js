@@ -9,6 +9,7 @@ export const VERSIONS = [
   {
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "New size: Bookmark, 50 × 100 mm. Picking it makes the print thin (2 mm total, 1 mm thinnest) with a slim 3 mm rim; picking any other size puts the usual 4 / 2.5 mm and 7 mm rim back. Detail starts at 0.3 mm",
       "Solve controls are in three tabs: colours (filaments, order, repeat stack, relief, highlights), fitting (colour reach, tolerance, tones and dither, detail) and thickness & edge (foundations, border, summary, thickness, layers). The preview stays pinned above them",
       "Solve preview size button: tap to cycle normal, small, and folded away to just its buttons (phone layouts)",
       "Repeat stack: fixed a crash that blacked out Solve once it was on; a new \"white under each colour\" button builds the repeating stack in one tap (the lightest filament goes under every colour); it now says it starts as a copy of your bands, so nothing changes until you edit it",

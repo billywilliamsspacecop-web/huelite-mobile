@@ -73,6 +73,9 @@ export const SIZE_PRESETS = [
   // detail_mm: Solve > Detail for a new project at this size. The Brick has far fewer dots across than the
   // bigger sizes, so it plans in finer ones (0.3 mm; the others use 0.45 mm, about one printed line)
   { key: "brick", label: "The Brick", w: 75, h: 115, frame: 7, detail_mm: 0.3 },
+  // The bookmark: a thin print for line art and words, 2-3 colours. No picture border (the print is the
+  // 50 x 100), a slim rim, and a much thinner print: total_mm / min_mm replace the usual 4 / 2.5 while it is picked.
+  { key: "bookmark", label: "Bookmark", w: 50, h: 100, detail_mm: 0.3, thickness: { total_mm: 2, min_mm: 1 }, rim_mm: 3 },
   { key: "block", label: "The Block", w: 150, h: 150 },
   { key: "signature", label: "The Signature", w: 200, h: 200 },
   // bigger than the plate: printed in jigsaw pieces (engine/tiles.js)
@@ -84,6 +87,20 @@ export const TILED_MAX_MM = 2000;
 export const presetDetail = (key) => SIZE_PRESETS.find((x) => x.key === key)?.detail_mm ?? 0.45;
 
 /** A preset's whole print, border included: its picture size plus `frame` mm on every side. */
+/** What a preset sets on Solve (thickness, rim), or null when it leaves the usual 4 / 2.5 mm and 7 mm rim. */
+export const presetSolve = (key) => {
+  const pre = SIZE_PRESETS.find((x) => x.key === key);
+  return pre?.thickness ? { thickness: { ...pre.thickness }, rim_mm: pre.rim_mm } : null;
+};
+/** Apply (or undo) a preset's Solve settings on a project's solve object; `was` is the preset before. */
+export function applyPresetSolve(sv, key, was = null) {
+  const mine = presetSolve(key);
+  if (mine) { sv.thickness = { ...(sv.thickness || {}), ...mine.thickness }; sv.border = { ...(sv.border || {}), width_mm: mine.rim_mm }; return; }
+  if (presetSolve(was)) {   // leaving a preset that thinned the print: back to the usual
+    sv.thickness = { ...(sv.thickness || {}), total_mm: 4, min_mm: 2.5 };
+    sv.border = { ...(sv.border || {}), width_mm: 7 };
+  }
+}
 export const presetSize = (pre) => ({ w: pre.w + 2 * (pre.frame || 0), h: pre.h + 2 * (pre.frame || 0) });
 
 export function defaultData(name) {
