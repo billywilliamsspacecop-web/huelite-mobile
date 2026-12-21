@@ -36,6 +36,20 @@ function roundHalfEven(x) {
   return f % 2 === 0 ? f : f + 1;
 }
 
+/** The bands to stack, bottom to top. Normally one per filament, in the filament order. With a
+ *  repeat stack (`stack`: [{slot, layers}]) a filament can come back, e.g. white under each colour,
+ *  and the stack decides the order and the thickness. A band is a filament plus its layer count. */
+export function bandsOf(s) {
+  const st = s && s.stack;
+  if (!Array.isArray(st) || !st.length) return s.filaments;
+  const out = [];
+  for (const e of st) {
+    const f = s.filaments.find((x) => x.slot === e.slot);
+    if (f) out.push({ ...f, band_layers: Math.max(0, e.layers | 0) });
+  }
+  return out.length ? out : s.filaments;
+}
+
 /** Colour of the print at every possible height, and the slot that owns
  *  each layer. lut is an array of [r, g, b]. */
 export function buildLut(filaments, layerHeight, mode = "solid") {
@@ -98,6 +112,9 @@ export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1, bias 
     amp = m % 2 ? steps[m >> 1] : (steps[m / 2 - 1] + steps[m / 2]) / 2;
     amp *= amount;
   }
+  // the first filament's own layers (same colour as the base): nothing sits under them
+  let baseRun = 0;
+  while (baseRun + 1 < n && L[baseRun * 3 + 3] === L[0] && L[baseRun * 3 + 4] === L[1] && L[baseRun * 3 + 5] === L[2]) baseRun++;
   const out = new Uint16Array(w * h);
   for (let y = 0; y < h; y++) {
     const brow = BAYER8[y % 8];
@@ -112,14 +129,16 @@ export function solveHeights(rgba, w, h, lut, { dither = true, amount = 1, bias 
         const dr = r - lr, dg = g - lg, db = b - lb;
         let d = (2 + rbar / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rbar) / 256) * db * db;
         if (bias) d *= bias[k];
-        if (d < bestD) { bestD = d; best = k; }
+        // an exact tie goes to the later entry (above the first filament's run): with a repeat stack the
+        // same colour can sit in several bands, and the topmost one gives the whole stack of it
+        if (d < bestD || (d === bestD && k > baseRun)) { bestD = d; best = k; }
       }
       // Solid bands repeat one colour for every layer of a band, so a pixel that matches it exactly
       // ties across all of them, and the first (lowest) one won: a 7-layer white band printed only
       // 2 layers of white, see-through over the colour under it, and the layers setting did nothing.
       // Take the top of the tie so the pixel gets the whole band. The first filament's run is left
       // alone: nothing sits under it, and it would only lift every dark pixel for no reason.
-      if (best > 0 && !(L[best * 3] === L[0] && L[best * 3 + 1] === L[1] && L[best * 3 + 2] === L[2])) {
+      if (best > baseRun) {
         while (best + 1 < n && L[best * 3 + 3] === L[best * 3] && L[best * 3 + 4] === L[best * 3 + 1] && L[best * 3 + 5] === L[best * 3 + 2]) best++;
       }
       out[p] = best;

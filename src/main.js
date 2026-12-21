@@ -475,7 +475,7 @@ async function openProject(id) {
     if (solved) {
       const { s, lh, mode } = solveSettings();
       app.solved = { heights: solved.heights, w: solved.w, h: solved.h,
-                     lut: solve.buildLut(s.filaments, lh, mode).lut };
+                     lut: solve.buildLut(solve.bandsOf(s), lh, mode).lut };
     } else if (app.project.status.solve === COMPLETE) {
       setStatus("solve", PENDING);
     }
@@ -693,7 +693,7 @@ function shelfFaces(rec) {
       const [prepped, solved] = await Promise.all([store.getFile(rec.id, "prepped"), store.getFile(rec.id, "solved")]);
       if (!prepped || !solved || facesStop) return { front: front0, back: back0 };
       const d = sanitizeProject(rec.data), lh = d.solve.layer_height_mm;
-      const { lut } = solve.buildLut(d.solve.filaments, lh, d.solve.band_mode || "solid");
+      const { lut } = solve.buildLut(solve.bandsOf(d.solve), lh, d.solve.band_mode || "solid");
       const mask = prepped.mask || null;
       return withProject({ project: d, prepped: { mask, w: prepped.w, h: prepped.h }, proxy: null,
                            solved: { heights: solved.heights, w: solved.w, h: solved.h, lut } }, async () => {
@@ -1318,7 +1318,7 @@ async function sideThumbFor(rec) {
   const [prepped, solved] = await Promise.all([store.getFile(rec.id, "prepped"), store.getFile(rec.id, "solved")]);
   if (!prepped || !solved) return null;
   const d = rec.data, lh = d.solve.layer_height_mm;
-  const { lut } = solve.buildLut(d.solve.filaments, lh, d.solve.band_mode || "solid");
+  const { lut } = solve.buildLut(solve.bandsOf(d.solve), lh, d.solve.band_mode || "solid");
   return renderSideThumb({ heights: solved.heights, w: solved.w, h: solved.h, mask: prepped.mask || null, lut,
     layerH: lh, baseMm: d.solve.base_mm || d.solve.base_layers * lh, physicalW: d.prep.physical_width_mm, maxCols: 320 });
 }
@@ -1524,7 +1524,7 @@ async function arModelFor(rec) {
   const [prepped, solved] = await Promise.all([store.getFile(rec.id, "prepped"), store.getFile(rec.id, "solved")]);
   if (!prepped || !solved) throw new Error("not solved yet");
   const d = sanitizeProject(rec.data), lh = d.solve.layer_height_mm;
-  const { lut } = solve.buildLut(d.solve.filaments, lh, d.solve.band_mode || "solid");
+  const { lut } = solve.buildLut(solve.bandsOf(d.solve), lh, d.solve.band_mode || "solid");
   return withProject({ project: d, prepped: { mask: prepped.mask || null, w: prepped.w, h: prepped.h }, proxy: null,
                        solved: { heights: solved.heights, w: solved.w, h: solved.h, lut } }, async () => {
     const a = await arAssets();
@@ -2042,7 +2042,7 @@ async function commitPrep(to = "solve") {
  *  slot 1 under everything, so the colours on the front don't change. */
 function baseLayersFor(s) {
   const lh = s.layer_height_mm, t = s.thickness || {};
-  const stack = s.filaments.reduce((n, f) => n + (f.band_layers | 0), 0);
+  const stack = solve.bandsOf(s).reduce((n, f) => n + (f.band_layers | 0), 0);
   let n = Math.max(2, s.base_layers | 0);
   if (t.min_mm) n = Math.max(n, Math.ceil(t.min_mm / lh - 1e-6));
   if (t.total_mm) n = Math.max(n, Math.ceil(t.total_mm / lh - 1e-6) - stack);
@@ -2067,18 +2067,18 @@ function solveSettings() {
 function rimLayers(maxLayers) {
   const { s } = solveSettings();
   const b = s.border || {};
-  const band = solve.bandEndLayer(s.filaments, b.frame_slot ?? 1);
+  const band = solve.bandEndLayer(solve.bandsOf(s), b.frame_slot ?? 1);
   return b.height == null ? band : Math.max(band, Math.round(b.height * maxLayers));
 }
 
 function solveImage({ data, mask, w, h }) {
   const { s, lh, mode, mm } = solveSettings();
-  const { lut, owner } = solve.buildLut(s.filaments, lh, mode);
+  const { lut, owner } = solve.buildLut(solve.bandsOf(s), lh, mode);
   const dith = { dither: s.dither !== "none", amount: s.dither_amount ?? 1, bias: solve.reachBias(s.filaments, owner) };
   // colour rules: recolour what the photo has close to a picked colour before matching
   const photo = solve.applyColourRules(data.data, s.colour_rules, (slot) => {
     const f = s.filaments.find((x) => x.slot === slot);
-    return f ? lut[Math.min(lut.length - 1, solve.bandEndLayer(s.filaments, slot))] : null;
+    return f ? lut[Math.min(lut.length - 1, solve.bandEndLayer(solve.bandsOf(s), slot))] : null;
   });
   const f = solve.detailBlock(s.detail_mm ?? 0, mm / Math.max(1, w));
   let heights;
@@ -2175,7 +2175,7 @@ function renderSolve(screen, action) {
   const recompute = () => {
     live = solveImage(app.proxy);
     const { lh, baseLayers, mm } = solveSettings();
-    const t = solve.totals(s.filaments, lh, baseLayers);
+    const t = solve.totals(solve.bandsOf(s), lh, baseLayers);
     const distinct = solve.distinctColours(live.lut);
     const border = s.border.mode || "raised";
     const rimMm = t.base_mm + rimLayers(live.lut.length - 1) * lh;
@@ -2209,7 +2209,7 @@ function renderSolve(screen, action) {
    *  its layers in the solved stack, or null if it has none. */
   const printedAs = (i, hex) => {
     const fils = s.filaments.map((f, k) => (k === i ? { ...f, hex } : f));
-    if (!(fils[i].band_layers | 0)) return null;
+    if (s.stack?.length || !(fils[i].band_layers | 0)) return null;
     const { lut } = solve.buildLut(fils, s.layer_height_mm, s.band_mode || "solid");
     const top = fils.slice(0, i + 1).reduce((n, f) => n + (f.band_layers | 0), 0);
     return solve.rgbToHex(lut[Math.min(lut.length - 1, top)].map(Math.round));
@@ -2366,6 +2366,47 @@ function renderSolve(screen, action) {
   };
   let orderEl = orderRow();
 
+  // ---- repeat stack (experimental): a filament may come back in the stack, e.g. white under each colour.
+  // Off = the normal one-band-per-filament method. Turning it off drops s.stack and nothing else changes.
+  const stackRow = () => {
+    const box = h("div", { class: "stack-box" });
+    const F = s.filaments;
+    const change = () => { const nb = stackRow(); stackEl.replaceWith(nb); stackEl = nb; queue(); };
+    if (!s.stack?.length) {
+      box.append(h("p", { class: "meta hint" }, "experimental: let a colour repeat in the stack (white under each saturated colour, like hand-painted models)."),
+        h("button", { class: "btn", type: "button", onclick: () => {
+          s.stack = F.map((f) => ({ slot: f.slot, layers: f.band_layers | 0 })).filter((e) => e.layers > 0);
+          change();
+        } }, "try repeat stack"));
+      return box;
+    }
+    const st = s.stack;
+    box.append(h("p", { class: "meta hint" }, "repeat stack is ON: bands print bottom → top in this order, and the per-colour layers above are ignored. Colour fitting is paused."));
+    st.forEach((e, i) => {
+      const sel = h("select", { class: "val", onchange: () => { e.slot = +sel.value; change(); } },
+        F.map((f) => h("option", { value: String(f.slot) }, `${amsName(f.slot)} ${f.hex}`)));
+      sel.value = String(e.slot);
+      const f = F.find((x) => x.slot === e.slot);
+      box.append(h("div", { class: "row", style: `border-left:6px solid ${f ? f.hex : "#888"};padding-left:6px;align-items:center` },
+        sel,
+        h("input", { class: "val", type: "number", inputmode: "numeric", min: "0", max: "60", step: "1", value: String(e.layers),
+          "aria-label": "layers", style: "width:4.5em", onchange: (ev) => { e.layers = Math.max(0, Math.min(60, Math.round(+ev.target.value || 0))); change(); } }),
+        h("span", { class: "meta" }, `${(e.layers * lh).toFixed(2)} mm`),
+        h("button", { class: "btn", type: "button", "aria-label": "move up", disabled: i === st.length - 1,
+          onclick: () => { [st[i], st[i + 1]] = [st[i + 1], st[i]]; change(); } }, "↑"),
+        h("button", { class: "btn", type: "button", "aria-label": "move down", disabled: i === 0,
+          onclick: () => { [st[i], st[i - 1]] = [st[i - 1], st[i]]; change(); } }, "↓"),
+        h("button", { class: "btn", type: "button", "aria-label": "remove band", disabled: st.length < 2,
+          onclick: () => { st.splice(i, 1); change(); } }, "✕")));
+    });
+    box.append(h("div", { class: "row" },
+      h("button", { class: "btn grow", type: "button", onclick: () => { st.push({ slot: F[0].slot, layers: 4 }); change(); } }, "+ add band on top"),
+      h("button", { class: "btn grow", type: "button", onclick: () => { delete s.stack; change(); } }, "back to the standard method")),
+      h("p", { class: "meta hint" }, `${st.reduce((n, e) => n + e.layers, 0)} colour layers in all. The first band prints at the bottom, on the base.`));
+    return box;
+  };
+  let stackEl = stackRow();
+
   // ---- relief: how tall the colour stack is. Fewer layers per colour = a
   // flatter print with gentler steps between tones (the base keeps the total).
   const reliefNow = () => s.filaments.reduce((n, f) => n + (f.band_layers | 0), 0);
@@ -2516,6 +2557,8 @@ function renderSolve(screen, action) {
       filEl,
       subHead("stack order"),
       orderEl,
+      subHead("repeat stack"),
+      stackEl,
       subHead("relief"),
       reliefField,
       h("p", { class: "meta hint" }, "lower = flatter, with gentler steps between colours. the thickness setting keeps the print solid underneath."),
@@ -2597,6 +2640,7 @@ function renderSolve(screen, action) {
  *  reach theirs. */
 function fitColours() {
   const { s, lh, mode } = solveSettings();
+  if (s.stack?.length) return;   // the fit assumes one band per filament
   const { data, mask } = app.prepped;
   // the photo as the print will see it: colours set to "less colour" shouldn't pull a filament towards them
   const px = solve.applyColourRules(data.data, (s.colour_rules || []).filter((r) => r.action !== "slot"), () => null);
@@ -2625,7 +2669,7 @@ async function finishTo(to) {
 /** The full-size solve; false (and a toast) when there is nothing to stack. */
 function solveNow() {
   const { s } = solveSettings();
-  if (s.filaments.reduce((n, f) => n + (f.band_layers | 0), 0) < 2) {
+  if (solve.bandsOf(s).reduce((n, f) => n + (f.band_layers | 0), 0) < 2) {
     toast("Give at least one filament some layers", 2400);
     return false;
   }
@@ -2640,7 +2684,7 @@ async function saveSolved() {
     s.max_layers = app.solved.lut.length - 1;
     s.band_mode = mode;
     s.border.rim_layers = rimLayers(app.solved.lut.length - 1);
-    s.swap_plan = solve.swapPlan(s.filaments, lh, baseLayers);
+    s.swap_plan = solve.swapPlan(solve.bandsOf(s), lh, baseLayers);
     setStatus("solve", COMPLETE);
     lastFiles = [];
     const { heights, w, h: hh, lut } = app.solved;
@@ -2692,7 +2736,7 @@ async function arAssets() {
   // the edges' picture: each layer in its filament's colour, a faint line between layers,
   // the base at the bottom (row 0 = the top of the print)
   const layerStrip = () => {
-    const bands = mesh.bandBounds(s.filaments);
+    const bands = mesh.bandBounds(solve.bandsOf(s));
     const rows = 6, H = Math.min(2048, Math.max(8, Math.ceil(thick / lh) * rows));
     const c = document.createElement("canvas");
     c.width = 4; c.height = H;
@@ -2918,7 +2962,7 @@ function renderSize(screen, action) {
   paintLift();
 
   // ---- measurements
-  const est = mesh.estimates({ heights, w, h: hh, mask, filaments: s.filaments, layerH: lh, baseLayers, physicalW: mm,
+  const est = mesh.estimates({ heights, w, h: hh, mask, filaments: solve.bandsOf(s), layerH: lh, baseLayers, physicalW: mm,
     pricePerKg: app.project.export.price_per_kg ?? 25, bandMode: s.band_mode });
   const fmtLen = big ? feetInches : inches;
   const areaIn = (mm * Hmm) / (25.4 * 25.4);
@@ -3277,7 +3321,7 @@ function modelArgs() {
   const { heights, w, h: hh } = app.solved;
   const ab = artBorderPlan();
   return { heights, w, h: hh, mask: app.prepped.mask, physicalW: mm, layerH: lh, baseLayers,
-           filaments: s.filaments, detail: exportOpts.detail, name: app.project.name,
+           filaments: solve.bandsOf(s), detail: exportOpts.detail, name: app.project.name,
            ring: ab ? { widthMm: ab.widthMm, layers: ab.bodyLayers } : null };
 }
 
@@ -3330,7 +3374,7 @@ function artBorderPlan() {
   const want = Math.round((ab.height * printMm - baseMm) / lh);
   const top = Math.max(minTop, Math.min(want, Math.max(minTop, tallest)));
   const topMm = baseMm + top * lh, reliefMm = relief * lh;
-  const bands = mesh.bandBounds(s.filaments);
+  const bands = mesh.bandBounds(solve.bandsOf(s));
   const topBand = bands.find((b) => top > b.start_h && top <= b.end_h) || bands[0];
   return {
     inlay, patterned, top, topMm, printMm, relief, reliefMm,
@@ -3369,7 +3413,7 @@ function displayLut() {
   const { lut } = app.solved;
   if (!studioLook) return lut;
   const { s, lh, mode } = solveSettings();
-  const { owner } = solve.buildLut(s.filaments, lh, mode);
+  const { owner } = solve.buildLut(solve.bandsOf(s), lh, mode);
   const rgb = new Map(s.filaments.map((f) => [f.slot, hexToRgb(f.hex)]));
   return lut.map((c, k) => rgb.get(owner[k]) || c);
 }
@@ -3456,7 +3500,7 @@ function brandPlan() {
   if (rimMm < 5) return { ok: false, why: "needs a rim at least 5 mm wide (7 mm is best)" };
   const top = Math.min(app.solved.lut.length - 1, rimLayers(app.solved.lut.length - 1));
   const z0 = mesh.snappedBaseMm(baseLayers, lh) + top * lh;
-  const bands = mesh.bandBounds(s.filaments);
+  const bands = mesh.bandBounds(solve.bandsOf(s));
   const under = bands.find((x) => top > x.start_h && top <= x.end_h) || bands[bands.length - 1];
   const fil = s.filaments, uRgb = hexToRgb(under?.hex || fil[0].hex);
   const dist = (f) => { const c = hexToRgb(f.hex); return Math.hypot(...c.map((v, i) => (v - uRgb[i]) * [0.3, 0.59, 0.11][i] * 3)); };
@@ -3652,7 +3696,7 @@ function renderExport(screen, action) {
   const reinfo = () => {
     const plan = backPlan(back);
     const ab = artBorderPlan();
-    const est = mesh.estimates({ heights, w, h: hh, mask, filaments: s.filaments, layerH: lh,
+    const est = mesh.estimates({ heights, w, h: hh, mask, filaments: solve.bandsOf(s), layerH: lh,
       baseLayers, physicalW: mm, pricePerKg: ex.price_per_kg ?? 25, bandMode: s.band_mode,
       back: back.enabled && plan.usable ? { slot: plan.slot, layers: plan.layers } : null,
       // the art border's pattern: its own layers swap to the art filament and back
@@ -3825,7 +3869,7 @@ function renderExport(screen, action) {
         const pc = tiles.cutPiece(r * g.cols + c, { own, w, h: hh, heights: hts, mask });
         if (!pc) continue;
         const args = { heights: pc.heights, w: pc.w, h: pc.h, mask: pc.mask, physicalW: pc.w * cell, detail: exportOpts.detail };
-        const model = mesh.buildModel({ ...args, layerH: lh, baseLayers, filaments: s.filaments,
+        const model = mesh.buildModel({ ...args, layerH: lh, baseLayers, filaments: solve.bandsOf(s),
           name: `${app.project.name} ${nm}`, bottomMm: labels ? plan.depthMm : 0 });
         if (!model.parts.length) continue;
         const grid = mesh.modelGrid(args);

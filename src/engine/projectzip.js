@@ -12,7 +12,7 @@
 
 import * as png from "./png.js";
 import { makeZip, readZip } from "./zip.js";
-import { buildLut } from "./solve.js";
+import { buildLut, bandsOf } from "./solve.js";
 import { sanitizeProject } from "../state.js";
 
 /** Same as core/project.py slugify. */
@@ -75,7 +75,7 @@ export async function pack({ data, source, prepped = null, solved = null }) {
     const { w, h, heights } = solved;
     await add("heightmap.png", await png.encode({ width: w, height: h, channels: 1, depth: 16, samples: heights }));
     const s = project.solve;
-    const { lut } = buildLut(s.filaments, s.layer_height_mm, s.band_mode || "solid");
+    const { lut } = buildLut(bandsOf(s), s.layer_height_mm, s.band_mode || "solid");
     const mask = prepped.mask;
     const ch = mask ? 4 : 3;
     const prev = new Uint8Array(w * h * ch);

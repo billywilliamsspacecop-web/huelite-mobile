@@ -53,7 +53,8 @@ export function bandBounds(filaments) {
   for (const f of filaments) {
     const bl = f.band_layers | 0;
     if (bl <= 0) continue;
-    out.push({ slot: f.slot, name: f.name || `Slot ${f.slot}`, hex: f.hex,
+    const again = out.filter((o) => o.slot === f.slot).length;   // a repeated filament gets "Slot 1 (2)" etc.
+    out.push({ slot: f.slot, name: (f.name || `Slot ${f.slot}`) + (again ? ` (${again + 1})` : ""), hex: f.hex,
                start_h: out.length ? h : -1, end_h: h + bl });
     h += bl;
   }
@@ -312,7 +313,8 @@ export function estimates({ heights, w, h, mask, filaments, layerH, baseLayers, 
     perSlot[band.slot] = (perSlot[band.slot] || 0) + vol;
   }
   let grams = 0, cost = 0;
-  const rows = filaments.map((f) => {
+  const seenSlot = new Set();
+  const rows = filaments.filter((f) => !seenSlot.has(f.slot) && seenSlot.add(f.slot)).map((f) => {   // a filament repeated in the stack is one row
     const g = (perSlot[f.slot] || 0) / 1000 * DENSITY_G_CM3;
     const c = g / 1000 * pricePerKg;
     grams += g; cost += c;
