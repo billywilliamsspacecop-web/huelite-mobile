@@ -2382,7 +2382,7 @@ function renderSolve(screen, action) {
     const F = s.filaments, lh = s.layer_height_mm;
     const change = () => { const nb = stackRow(); stackEl.replaceWith(nb); stackEl = nb; queue(); };
     if (!s.stack?.length) {
-      box.append(h("p", { class: "meta hint" }, "experimental: let a colour repeat in the stack (white under each saturated colour, like hand-painted models)."),
+      box.append(h("p", { class: "meta hint" }, "experimental: let a colour repeat in the stack (white under each saturated colour, like hand-painted models). It starts as a copy of your current bands, so nothing changes until you edit it."),
         h("button", { class: "btn", type: "button", onclick: () => {
           s.stack = F.map((f) => ({ slot: f.slot, layers: f.band_layers | 0 })).filter((e) => e.layers > 0);
           change();
@@ -2390,7 +2390,19 @@ function renderSolve(screen, action) {
       return box;
     }
     const st = s.stack;
-    box.append(h("p", { class: "meta hint" }, "repeat stack is ON: bands print bottom → top in this order, and the per-colour layers above are ignored. Colour fitting is paused."));
+    box.append(h("p", { class: "meta hint" }, "repeat stack is ON: bands print bottom → top in this order, and the per-colour layers above are ignored. Colour fitting is paused. It starts as a copy of your bands, so nothing changes until you edit them: tap white under each colour, or change the rows."));
+    const lum = (f) => { const c = hexToRgb(f.hex); return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+    const white = F.reduce((a, f) => (lum(f) > lum(a) ? f : a), F[0]);
+    box.append(h("button", { class: "btn", type: "button", onclick: () => {
+      // a white band (6 layers) under every band that isn't white itself, except the lowest one
+      const out = [];
+      s.stack.forEach((e, i) => {
+        if (i > 0 && e.slot !== white.slot && out[out.length - 1]?.slot !== white.slot) out.push({ slot: white.slot, layers: 6 });
+        out.push(e);
+      });
+      s.stack = out;
+      change();
+    } }, `white under each colour (${white.name || amsName(white.slot)})`));
     st.forEach((e, i) => {
       const sel = h("select", { class: "val", onchange: () => { e.slot = +sel.value; change(); } },
         F.map((f) => h("option", { value: String(f.slot) }, `${amsName(f.slot)} ${f.hex}`)));
