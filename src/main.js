@@ -1,7 +1,7 @@
 import { allFolders, app, canOpen, COMPLETE, SIZE_PRESETS, TILED_MAX_MM, presetDetail, isStale, noteReach, DEFAULT_FILAMENTS, defaultData, folderLeaf, folderName, folderParent,
          joinFolder, MOBILE_OUTPUT_PX, PENDING, sanitizeProject, setStatus, STAGE_LABELS, STAGE_REQUIRES, WORK_STAGES,
          STAGES, folderPath } from "./state.js";
-import { backWords, listenForSite, projectSetup } from "./orders.js";
+import { backWords, bookmarkSetup, bookmarkWords, listenForSite, projectSetup } from "./orders.js";
 import { ASPECTS, createCropper, loadPhoto } from "./crop.js";
 import * as shape from "./engine/shape.js";
 import * as solve from "./engine/solve.js";
@@ -321,16 +321,18 @@ async function openPhoto(file, setup = null) {
   await store.putFile(app.project.id, "source", file);
   await persistNow(await thumbBlob(bmp));
 }
-/** A new bookmark: no photo, a drawn front (a line-art design and a verse) in three filaments. */
-async function startBookmark() {
+/** A new bookmark: no photo, a drawn front (a line-art design and a verse) in three filaments.
+ *  order: a bookmark the site sent (orders.bookmarkSetup + the file name to find it again), or none for a blank one. */
+async function startBookmark(order = null) {
   try {
     const first = lineart.DESIGNS[0]?.id || "";
-    const bm = cleanBookmark({ ...BOOKMARK_DEFAULTS, on: true, design: first });
+    const bm = cleanBookmark({ ...BOOKMARK_DEFAULTS, on: true, design: first, ...(order?.setup.bookmark || {}) });
     const sz = bookmarkSize();
     const { canvas } = renderFront(bm, BOOKMARK_FILAMENTS, { widthMm: sz.w, heightMm: sz.h, px: 0.125 });
     const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
-    const file = new File([blob], "bookmark-front.png", { type: "image/png" });
-    await openPhoto(file, () => ({ name: "Bookmark", folder: "", prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: {} }));
+    const file = new File([blob], order ? order.filename : "bookmark-front.png", { type: "image/png" });
+    await openPhoto(file, () => order ? { name: order.setup.name, folder: order.setup.folder, prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: order.setup.back }
+      : { name: "Bookmark", folder: "", prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: {} });
     const s = app.project.solve;
     s.filaments = BOOKMARK_FILAMENTS.map((f) => ({ ...f }));
     s.colours_seeded = true;       // the colours are the drawing's own: no photo fit
@@ -342,6 +344,7 @@ async function startBookmark() {
   } catch (err) {
     console.error(err);
     toast("Couldn't start a bookmark");
+    if (order) throw err;
   }
 }
 // Three ways in. "image/*" opens the phone's photo gallery (Android's photo
@@ -4253,6 +4256,11 @@ listenForSite(async ({ order, item, filename, photo }) => {
     const rec = (await store.listProjects()).find((x) => x.data?.source?.filename === filename);
     if (app.project) await closeProject();
     if (rec) { await openProject(rec.id); return toast(`#${order.number}: already here, opened it`, 2600); }
+    if (item.kind === "bookmark") {   // words from the site's bookmark page: HueLite draws the front itself
+      const setup = bookmarkSetup(order, item);
+      await busy("opening the order", () => startBookmark({ setup, filename }), { quiet: true });
+      return toast(`#${order.number}: ${bookmarkWords(item, setup.qty)}`, 3200);
+    }
     await busy("opening the order", () => openPhoto(new File([photo], filename, { type: photo.type || "image/jpeg" }),
       (bmp) => projectSetup(order, item, bmp.width, bmp.height)), { quiet: true });
     toast(`#${order.number}: ${backWords(item)}`, 3200);

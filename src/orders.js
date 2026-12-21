@@ -21,11 +21,19 @@ export const BACK_DESIGN = {
 const PRESET = { brick: { key: "brick", w: 75 }, keepsake: { key: "block", w: 150 }, 200: { key: "signature", w: 200 } };
 
 /** Take prints the site sends: onPrint({ order: { number, name }, item, filename, photo: Blob }).
+ *  A bookmark (2026-12-21, the site's bookmark.html) comes as type "pb-bookmark" with no photo: item.kind "bookmark",
+ *  its words (top, words), type size and height (text_mm, text_y), back and how many (qty). photo is then null.
  *  The site waits for "ready" before it sends; ready carries nothing, so it may go to any opener. */
 export function listenForSite(onPrint) {
   addEventListener("message", (e) => {
     const d = e.data;
-    if (!fromSite(e.origin) || d?.type !== "pb-print" || !(d.photo instanceof Blob) || !d.item || !d.order) return;
+    if (!fromSite(e.origin) || !d?.item || !d.order) return;
+    if (d.type === "pb-bookmark") {
+      if (d.item.kind !== "bookmark" || typeof d.filename !== "string" || !/^bookmark-[0-9a-f]+-\d+\.png$/.test(d.filename)) return;
+      e.source?.postMessage({ type: "huelite-got" }, e.origin);
+      return onPrint({ ...d, photo: null });
+    }
+    if (d.type !== "pb-print" || !(d.photo instanceof Blob)) return;
     if (d.photo.size > MAX_PHOTO_BYTES) return;     // a photo this big would only freeze the phone
     e.source?.postMessage({ type: "huelite-got" }, e.origin);
     onPrint(d);
@@ -67,3 +75,24 @@ export function projectSetup(order, it, width, height) {
 
 /** What a print's back is, in words, for the toast. */
 export const backWords = (it) => it.back === "pick" ? "We pick: you choose the back" : `${it.back_name || "Topography"} back`;
+
+/** Bookmark settings for one bookmark order (prep.bookmark, cleaned by state.cleanBookmark): the customer's words on
+ *  the front, no line-art design there (the site sells words on the front, art on the back), laid out as the site's
+ *  preview drew it. The back gets the site's back section, as for a print. The name says how many to print
+ *  (a bookmark's back has no info block, so the name doesn't print). */
+export function bookmarkSetup(order, it) {
+  const qty = Math.max(1, Math.min(24, Math.round(+it.qty) || 1));
+  const who = order.name || `order ${order.number}`;
+  const design = BACK_DESIGN[it.back];
+  return {
+    name: qty > 1 ? `${who} x${qty}` : who,
+    folder: `Orders/#${order.number} ${order.name}`.replace(/\s+/g, " ").trim(),
+    bookmark: { on: true, design: "", ref: String(it.top || ""), verse: String(it.words || ""),
+      text_mm: +it.text_mm || 4, text_y: Number.isFinite(+it.text_y) ? +it.text_y : 5 },
+    back: design ? { pattern: "design", design } : { pattern: "topo", design: "" },
+    qty,
+  };
+}
+
+/** What a bookmark order is, in words, for the toast. */
+export const bookmarkWords = (it, qty) => `bookmark${qty > 1 ? ` x${qty}` : ""}, ${it.back === "pick" ? "you choose the back" : `${it.back_name || "Topography"} back`}`;
