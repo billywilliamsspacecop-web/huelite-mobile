@@ -2379,7 +2379,7 @@ function renderSolve(screen, action) {
   // Off = the normal one-band-per-filament method. Turning it off drops s.stack and nothing else changes.
   const stackRow = () => {
     const box = h("div", { class: "stack-box" });
-    const F = s.filaments;
+    const F = s.filaments, lh = s.layer_height_mm;
     const change = () => { const nb = stackRow(); stackEl.replaceWith(nb); stackEl = nb; queue(); };
     if (!s.stack?.length) {
       box.append(h("p", { class: "meta hint" }, "experimental: let a colour repeat in the stack (white under each saturated colour, like hand-painted models)."),
