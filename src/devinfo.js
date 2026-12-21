@@ -9,6 +9,11 @@ export const VERSIONS = [
   {
     v: "0.5", name: "Print-Brick", dates: "Nov 22 – 28, 2026", current: true,
     changes: [
+      "If a stage fails to draw you now get its error message and the stages button, instead of a black screen",
+      "Solve › repeat stack (experimental, off by default): a colour can come back in the stack, e.g. white under each colour, like hand-painted multicolour models. You set the order and the layers of each band; the colour fitting is paused while it is on",
+      "Solid bands fix: a pixel that matches a band's colour now takes the whole band. Before, a 7-layer white band printed only about 2 layers, so highlights came out see-through (pale blue) and the layers setting did nothing",
+      "Back-plate line art: many designs redrawn after review (rain kept as your original), a new boat wake, bridge, guitar, metronome, galaxy, oak, mushrooms, dragonfly, ladybug, bee, jar, scorpion, pear, oasis, doghouse and five Sea Life designs",
+      "Back-plate line art: four designs removed (wings, seraph, eyes, curled)",
       "Orders: \"Send to HueLite\" on the site's orders page opens the print here with its size and back set",
       "The Mural: see the pieces on the back (names where they print) and a split view that pulls them apart",
       "New projects start on solid bands instead of the translucent blend (switch in Solve to compare; saved projects keep theirs)",
