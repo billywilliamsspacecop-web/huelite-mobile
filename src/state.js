@@ -1,3 +1,4 @@
+import { cleanBraille } from "./engine/braille.js";
 // Project state. Mirrors the desktop project.json schema (core/project.py)
 // so a project can move between the phone and the Mac later without a
 // translation layer. Fields the phone doesn't use yet are kept anyway.
@@ -266,6 +267,7 @@ export function sanitizeProject(raw) {
   out.prep = {
     ...p,
     bookmark: cleanBookmark(p.bookmark),
+    braille: cleanBraille(p.braille),   // braille on the front border (engine/braille.js), 2026-12-28
     crop,
     rotate_deg: pick(+p.rotate_deg, [0, 90, 180, 270], 0),
     flip_h: p.flip_h === true,

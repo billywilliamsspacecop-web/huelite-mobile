@@ -18,6 +18,7 @@ import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
 import { uuid, copySettings, presetSize, applyPresetSolve, switchPreset, cleanBookmark, BOOKMARK_DEFAULTS } from "./state.js";
 import { renderFront, exactHeights } from "./engine/bookmark.js";
+import { placeBraille, cleanBraille, BORDER_MM as BRAILLE_BORDER_MM } from "./engine/braille.js";
 import { h } from "./dom.js";
 import { actionSheet, attachRail, colourRuleSheet, colourSheet, folderSheet, slider } from "./ui.js";
 import { hexToRgb, toHex } from "./colour.js";
@@ -57,6 +58,15 @@ const BOOKMARK_FILAMENTS = [
 const bookmarkSize = () => presetSize(SIZE_PRESETS.find((x) => x.key === "bookmark"));
 /** True when this project's picture is the drawn bookmark front, not a photo. */
 const bookmarkFront = (p) => p.preset === "bookmark" && p.bookmark?.on === true;
+// braille on the front border (2026-12-28, Bryce): a bookmark's runs along its long sides, a print's along its top border.
+// With braille the border is at least BRAILLE_BORDER_MM (7) wide, and the dots stand up from it (mesh braille part).
+const brailleOn = (p) => !!p.braille?.text?.trim();
+/** The dots for this project, mm from the front's top left. hPx/wPx: the prepped picture's size, for its height in mm. */
+function braillePlan(p, wPx, hPx) {
+  const bm = p.preset === "bookmark", sz = bm ? bookmarkSize() : null;
+  const widthMm = bm ? sz.w : p.physical_width_mm, heightMm = bm ? sz.h : p.physical_width_mm * (hPx / Math.max(1, wPx));
+  return placeBraille(p.braille, { widthMm, heightMm, bookmark: bm });
+}
 
 function outputPx(p = app.project.prep, crop = p.crop) {
   if (!isTiled(p)) return MOBILE_OUTPUT_PX;
@@ -327,11 +337,12 @@ async function startBookmark(order = null) {
   try {
     const first = lineart.DESIGNS[0]?.id || "";
     const bm = cleanBookmark({ ...BOOKMARK_DEFAULTS, on: true, design: first, ...(order?.setup.bookmark || {}) });
+    const br = cleanBraille(order?.setup.braille);
     const sz = bookmarkSize();
-    const { canvas } = renderFront(bm, BOOKMARK_FILAMENTS, { widthMm: sz.w, heightMm: sz.h, px: 0.125 });
+    const { canvas } = renderFront(bm, BOOKMARK_FILAMENTS, { widthMm: sz.w, heightMm: sz.h, px: 0.125, braille: br });
     const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
     const file = new File([blob], order ? order.filename : "bookmark-front.png", { type: "image/png" });
-    await openPhoto(file, () => order ? { name: order.setup.name, folder: order.setup.folder, prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: order.setup.back }
+    await openPhoto(file, () => order ? { name: order.setup.name, folder: order.setup.folder, prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm, braille: br }, back: order.setup.back }
       : { name: "Bookmark", folder: "", prep: { preset: "bookmark", physical_width_mm: sz.w, bookmark: bm }, back: {} });
     const s = app.project.solve;
     s.filaments = BOOKMARK_FILAMENTS.map((f) => ({ ...f }));
@@ -1288,7 +1299,7 @@ function renderPrep(screen, action) {
     bmTimer = setTimeout(() => {
       if (!bmHost.isConnected || !bmOn()) return;
       const sz = bookmarkSize();
-      const { canvas, textBottomMm, thinnestMm } = renderFront(bm, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.25 });
+      const { canvas, textBottomMm, thinnestMm } = renderFront(bm, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.25, braille: p.braille });
       canvas.className = "preview-out";
       bmHost.replaceChildren(canvas);
       const verdict = bm.design ? lineart.thinnestVerdict(thinnestMm) : { level: "ok" };
@@ -1343,10 +1354,38 @@ function renderPrep(screen, action) {
       } }, "use this design on the back too"),
       h("p", { class: "meta hint" }, "colours: background = slot 1, lines = slot 2, text = slot 3 (set in Solve; come back and press next to refresh). slot 4 is off, switch it on in Solve for a fourth colour.")));
   const bmFrame = frame("bookmark front", bmHost);
+
+  // ---- braille on the front border (2026-12-28): the customer's words and place come with the order; move it here
+  // like the text. A bookmark's runs along a long side (or both); a print's along its top border.
+  p.braille = cleanBraille(p.braille);
+  const brInfo = h("p", { class: "meta" }, "");
+  const brSize = () => p.preset === "bookmark" ? bookmarkSize() : { w: p.physical_width_mm, h: p.physical_width_mm * ((p.crop?.[3] || 1) / Math.max(1, p.crop?.[2] || 1)) };
+  const brSay = () => {
+    const sz = brSize(), pl = placeBraille(p.braille, { widthMm: sz.w, heightMm: sz.h, bookmark: p.preset === "bookmark" });
+    brInfo.textContent = !brailleOn(p) ? "no braille. the border stays as set in Solve."
+      : `${pl.used} cells, ${pl.side === "top" ? "top border" : pl.side === "both" ? "both long borders" : `${pl.side} border`}, starts ${pl.pos} mm in`
+        + `${p.braille.pos == null ? " (centred)" : ""} · up to ${pl.per} a border · border ${BRAILLE_BORDER_MM} mm`
+        + (pl.fits ? "" : " · too long: pick both sides or fewer words") + (pl.dropped ? ` · no braille for: ${pl.dropped}` : "");
+  };
+  const brChanged = () => { invalidate(); brSay(); if (bmOn()) bmDraw(); };
+  let brSides;
+  const brSideRow = () => chipGroup([{ key: "auto", label: "auto" }, { key: "left", label: "left" }, { key: "right", label: "right" }, { key: "both", label: "both" }],
+    p.braille.side === "top" ? "auto" : p.braille.side, (k) => { p.braille.side = k; brChanged(); });
+  const brBox = h("div", { class: "br-box" },
+    h("input", { class: "val", type: "text", maxlength: "80", placeholder: "words in braille (empty = none)", value: p.braille.text,
+      oninput: (e) => { p.braille.text = e.target.value; brChanged(); } }),
+    brSides = h("div", { class: "gap-top" }, brSideRow()),
+    rangeField("braille position (mm in from the start)", p.braille.pos ?? 0, { min: 0, max: 120, fmt: (v) => `${v} mm`,
+      oninput: (v) => { p.braille.pos = v; brChanged(); } }),
+    h("button", { class: "btn wide gap-top", type: "button", onclick: () => { p.braille.pos = null; brChanged(); toast("braille centred", 1600); } }, "centre the braille"),
+    brInfo,
+    h("p", { class: "meta hint" }, "raised dots (0.6 mm) on the front border, which goes to 7 mm wide with braille. bookmarks: left reads down, right reads up; position is down from the top. prints: one line on the top border; position is in from the left. not test-printed yet."));
+  brSay();
   /** Show the bookmark controls only with the Bookmark size, and its drawing instead of the crop when it is the front. */
   function syncBm() {
     const isBm = p.preset === "bookmark", mode = bmOn();
     bmBox.hidden = !isBm;
+    brSides.hidden = !isBm; brSay();
     bmBox.querySelector(".bm-fields").hidden = !bm.on;
     bmFrame.hidden = !mode;
     viewChips.hidden = mode;
@@ -1368,6 +1407,9 @@ function renderPrep(screen, action) {
       head("size"),
       presetEl,
       bmBox,
+
+      head("braille"),
+      brBox,
 
       head("crop"),
       h("div", { class: "row" },
@@ -2141,7 +2183,7 @@ async function commitPrep(to = "solve") {
   if (!cropper && !drawn) return;
   await busy("prepping…", async () => {
     const sz = bookmarkSize();
-    const out = drawn ? renderFront(p.bookmark, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.125 }).canvas
+    const out = drawn ? renderFront(p.bookmark, app.project.solve.filaments, { widthMm: sz.w, heightMm: sz.h, px: 0.125, braille: p.braille }).canvas
       : cropper.output(outputPx(p, cropper.getCrop()));  // keeps transparency if the source had it
     const crop = drawn ? [0, 0, out.width, out.height] : cropper.getCrop();
     const w = out.width, hh = out.height;
@@ -2235,7 +2277,8 @@ function solveImage({ data, mask, w, h }) {
   const border = s.border || {};
   if ((border.mode || "raised") !== "none") {
     heights = solve.applyBorder(heights, w, h, {
-      widthPx: Math.round((border.width_mm ?? 3) * w / Math.max(1e-6, mm)),
+      // with braille the border is at least 7 mm: the dots need it (2026-12-28)
+      widthPx: Math.round(Math.max(border.width_mm ?? 3, brailleOn(app.project.prep) ? BRAILLE_BORDER_MM : 0) * w / Math.max(1e-6, mm)),
       mode: border.mode || "raised",
       rimLayers: rimLayers(lut.length - 1),
       maxLayers: lut.length - 1,
@@ -3499,7 +3542,10 @@ function modelArgs() {
            filaments: solve.bandsOf(s), detail: bookmarkFront(app.project.prep) ? "fine" : exportOpts.detail, name: app.project.name,
            ring: ab ? { widthMm: ab.widthMm, layers: ab.bodyLayers } : null,
            // a bookmark with a drawn front: one flat top, the colours inlaid in its top layers
-           flat: bookmarkFront(app.project.prep) && app.project.prep.bookmark.flat ? { inlayLayers: app.project.prep.bookmark.inlay } : null };
+           flat: bookmarkFront(app.project.prep) && app.project.prep.bookmark.flat ? { inlayLayers: app.project.prep.bookmark.inlay } : null,
+           // raised braille dots on the border (2026-12-28): a bookmark's in its text filament, a print's in the rim's
+           braille: brailleOn(app.project.prep) ? { dots: braillePlan(app.project.prep, w, hh).dots,
+             extruder: bookmarkFront(app.project.prep) ? app.project.prep.bookmark.text_slot : (s.border?.frame_slot ?? 1) } : null };
 }
 
 // ---- art border: a band round the print in place of the rim, about half its height, with the

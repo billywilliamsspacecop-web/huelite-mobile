@@ -6,6 +6,7 @@
 
 import { hexToRgb, buildLut } from "./solve.js";
 import { rim } from "./shape.js";
+import { domeBoxes, DOME_MM } from "./braille.js";
 
 export const MESH_DETAIL = { draft: 0.33, standard: 0.2, fine: 0 }; // target cell mm; 0 = every pixel
 export const FIRST_LAYER_MM = 0.2;
@@ -124,7 +125,32 @@ export function modelGrid({ heights, w, h, mask, physicalW, detail = "standard",
 /** bottomMm > 0 starts the first band that high, leaving the layers under
  *  it to the back-art parts (backart.backParts). */
 export function buildModel({ heights, w, h, mask, physicalW, layerH, baseLayers, filaments,
-                             detail = "standard", name = "HueLite model", bottomMm = 0, ring = null, flat = null }) {
+                             detail = "standard", name = "HueLite model", bottomMm = 0, ring = null, flat = null, braille = null }) {
+  const model = buildSurface({ heights, w, h, mask, physicalW, layerH, baseLayers, filaments, detail, name, bottomMm, ring, flat });
+  if (braille?.dots?.length) addBraille(model, { heights, w, h, mask, physicalW, layerH, baseLayers, filaments, detail, ring, flat, braille });
+  return model;
+}
+
+/** Raised braille dots (2026-12-28, engine/braille.js) on top of the surface: braille = { dots: [{ x, y }] in mm from the
+ *  front's top left, extruder, heightMm }. Each dot stands on the surface under its centre. */
+function addBraille(model, { heights, w, h, mask, physicalW, layerH, baseLayers, filaments, detail, ring, flat, braille }) {
+  const { g, rows, cols, cell, widthMm, heightMm } = modelGrid({ heights, w, h, mask, physicalW, detail, ring });
+  const bands = bandBounds(filaments), stack = bands.length ? bands[bands.length - 1].end_h : 0;
+  const baseMm = snappedBaseMm(baseLayers, layerH), flatTop = snappedBaseMm(baseLayers + stack, layerH);
+  const zAt = (x, y) => {
+    if (flat) return flatTop;
+    const c = Math.min(cols - 1, Math.max(0, Math.floor((x + widthMm / 2) / cell))), r = Math.min(rows - 1, Math.max(0, Math.floor((heightMm / 2 - y) / cell)));
+    return baseMm + (g.a[r * cols + c] || 0) * layerH;
+  };
+  const dots = braille.dots.map((d) => ({ x: d.x - widthMm / 2, y: heightMm / 2 - d.y }));
+  const boxes = domeBoxes(dots, { layerH, zAt, heightMm: braille.heightMm ?? DOME_MM });
+  if (!boxes.length) return;
+  model.parts.push({ name: "braille", extruder: braille.extruder || 1, boxes: Float32Array.from(boxes) });
+  const n = boxes.length / 6;
+  model.stats = { ...model.stats, parts: model.parts.length, triangles: model.stats.triangles + n * 12, vertices: model.stats.vertices + n * 8 };
+}
+
+function buildSurface({ heights, w, h, mask, physicalW, layerH, baseLayers, filaments, detail, name, bottomMm, ring, flat }) {
   const baseMm = snappedBaseMm(baseLayers, layerH);
   const { g, inside, rows, cols, cell, widthMm, heightMm } = modelGrid({ heights, w, h, mask, physicalW, detail, ring });
   const x0 = -widthMm / 2;

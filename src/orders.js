@@ -3,6 +3,7 @@
 // hands over the photo and the print's size and back by postMessage. HueLite needs no password and fetches nothing.
 
 import { SIZE_PRESETS, presetSize } from "./state.js";
+import { cleanBraille } from "./engine/braille.js";
 
 const MAX_PHOTO_BYTES = 80 * 1024 * 1024;
 
@@ -15,7 +16,8 @@ const fromSite = (origin) => SITE_ORIGINS.includes(origin) ||
 // The site's back keys → the line-art design HueLite starts from: the same example the site previews
 // (BACKS in printbricks-site-starter/src/pb.js). "topo" is the built-in back; "pick" means Bryce chooses.
 export const BACK_DESIGN = {
-  printer: "nozzle", animals: "owl", sealife: "octopus", geometry: "flower",
+  printer: "nozzle", animals: "antlers",   // owl out (Bryce, 2026-12-28), as on the site
+  sealife: "octopus", geometry: "flower",
   nordic: "runes", tech: "chip", weather: "snow", city: "skyline", faith: "wheat",
 };
 const PRESET = { brick: { key: "brick", w: 75 }, keepsake: { key: "block", w: 150 }, 200: { key: "signature", w: 200 } };
@@ -49,6 +51,11 @@ export function listenForSite(onPrint) {
   ready();
 }
 
+/** Braille the site sent (it.braille, and for a bookmark it.braille_side / it.braille_y) as prep.braille. */
+export const brailleFrom = (it, bookmark) => cleanBraille(typeof it.braille === "string" && it.braille.trim()
+  ? { text: it.braille, side: bookmark ? it.braille_side || "auto" : "top", pos: it.braille_y != null && Number.isFinite(+it.braille_y) ? +it.braille_y : null }
+  : {});
+
 /** Project settings for one print. width/height: the photo's, in pixels.
  *  The name prints on the back as the title, so it is only the customer's name (Bryce changes it on the Back
  *  stage, as before); the order number goes in the folder, Orders/#1005 Alex.
@@ -65,6 +72,7 @@ export function projectSetup(order, it, width, height) {
     prep = { preset: square ? pre.key : "custom", physical_width_mm: w, crop: [0, 0, width, height] };
   }
   const design = BACK_DESIGN[it.back];
+  prep.braille = brailleFrom(it, false);   // a print's braille runs along its top border (2026-12-28)
   return {
     name: order.name || `order ${order.number}`,
     folder: `Orders/#${order.number} ${order.name}`.replace(/\s+/g, " ").trim(),
@@ -89,6 +97,8 @@ export function bookmarkSetup(order, it) {
     folder: `Orders/#${order.number} ${order.name}`.replace(/\s+/g, " ").trim(),
     bookmark: { on: true, design: "", ref: String(it.top || ""), verse: String(it.words || ""),
       text_mm: +it.text_mm || 4, text_y: Number.isFinite(+it.text_y) ? +it.text_y : 5 },
+    // braille on the front border, where the customer put it (2026-12-28); Bryce can move it in Prep
+    braille: brailleFrom(it, true),
     back: design ? { pattern: "design", design } : { pattern: "topo", design: "" },
     qty,
   };

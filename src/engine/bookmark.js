@@ -4,6 +4,7 @@
 
 import { designCoverage } from "./lineart.js";
 import { BOOKMARK_DEFAULTS } from "../state.js";
+import { placeBraille, BORDER_MM, DOT } from "./braille.js";
 
 export { BOOKMARK_DEFAULTS, cleanBookmark } from "../state.js";
 
@@ -43,7 +44,7 @@ function stamp(ctx, w, h, colour, draw) {
 
 /** Draw the front. `filaments` is the project's [{ slot, hex }]; px = mm per pixel.
  *  Returns { canvas, textBottomMm } (where the text ends, so a slider can show room left). */
-export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {}) {
+export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125, braille = null } = {}) {
   const w = Math.max(8, Math.round(widthMm / px)), h = Math.max(8, Math.round(heightMm / px));
   const hexOf = (slot) => (filaments.find((f) => f.slot === slot) || filaments[0]).hex;
   const pal = [rgb(hexOf(bm.bg_slot)), rgb(hexOf(bm.art_slot)), rgb(hexOf(bm.text_slot))];
@@ -80,7 +81,9 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
   // the verse: the reference on top, the verse under it, centred, on a clear patch of the background colour
   let textBottom = 0;
   if ((bm.ref || bm.verse).trim()) {
-    const size = bm.text_mm / px, margin = Math.max(2, 2.5 / px), maxW = w - 2 * margin;
+    // with braille the 7 mm border is the dots' (2026-12-28): the words keep 1.5 mm clear of it
+    const brOn = !!braille?.text?.trim();
+    const size = bm.text_mm / px, margin = Math.max(2, (brOn ? BORDER_MM + 1.5 : 2.5) / px), maxW = w - 2 * margin;
     const font = (mult, wt) => `${wt} ${size * mult}px "JetBrains Mono Variable", ui-monospace, Menlo, monospace`;
     ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.lineJoin = "round";
     ctx.font = font(1.12, 800);
@@ -108,6 +111,13 @@ export function renderFront(bm, filaments, { widthMm, heightMm, px = 0.125 } = {
       }
     });
     textBottom = bottom * px;
+  }
+
+  // braille: the dots in the text colour, where they stand up from the border (the model raises them: mesh dots)
+  if (braille?.text?.trim()) {
+    const pl = placeBraille(braille, { widthMm, heightMm, bookmark: true });
+    stamp(ctx, w, h, pal[2], (c) => { c.fillStyle = "#000";
+      for (const d of pl.dots) { c.beginPath(); c.arc(d.x / px, d.y / px, DOT / 2 / px, 0, Math.PI * 2); c.fill(); } });
   }
 
   // snap every pixel to the nearest of the three colours (anti-aliased edges would otherwise print as other tones)
