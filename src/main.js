@@ -16,7 +16,8 @@ import * as sfx from "./sfx.js";
 import * as store from "./store.js";
 import * as projectzip from "./engine/projectzip.js";
 import { makeZip, readZip } from "./engine/zip.js";
-import { uuid, copySettings, presetSize, applyPresetSolve, switchPreset, cleanBookmark, BOOKMARK_DEFAULTS } from "./state.js";
+import { uuid, copySettings, presetSize, applyPresetSolve, switchPreset, cleanBookmark, cleanStyle, BOOKMARK_DEFAULTS } from "./state.js";
+import { applyStyle, INKS, STYLES, styleLabel, thumbMaker } from "./engine/styles.js";
 import { renderFront, exactHeights } from "./engine/bookmark.js";
 import { placeBraille, cleanBraille, BORDER_MM as BRAILLE_BORDER_MM } from "./engine/braille.js";
 import { h } from "./dom.js";
@@ -1026,7 +1027,9 @@ function renderPrep(screen, action) {
   const renderResult = () => {
     if (!cropper || resultHost.hidden) return;
     const crop = cropper.getCrop();
-    const id = cropSample(cropper.oriented(), crop, PREP_RESULT_PX);
+    // a style is drawn at the size Prep commits (a big print: 800 px), so what you see is what Solve gets
+    const styled = p.style.name && !bookmarkFront(p);
+    const id = cropSample(cropper.oriented(), crop, styled ? MOBILE_OUTPUT_PX : PREP_RESULT_PX);
     const m = buildMask(id, crop);
     shape.flatten(id);
     // Pixel blocks and the denoise window are measured in pixels at output
@@ -1043,13 +1046,87 @@ function renderPrep(screen, action) {
       const radiusOut = Math.max(1, Math.round(adj.denoise * 4));
       adj.denoise = Math.max(1, Math.round(radiusOut * shrink)) / 4;
     }
-    const done = imaging.finish(id, adj);
+    let done = imaging.finish(id, adj);
+    if (styled) done = applyStyle(done, p.style, styleMask(m));
     const img = new ImageData(done.data, done.width, done.height);
     const c = canvasOf(m ? checkered(m, img.width, img.height, img) : img);
     c.className = "preview-out";
     resultHost.replaceChildren(c);
   };
-  const queueResult = () => { clearTimeout(resultTimer); resultTimer = setTimeout(renderResult, 120); };
+  const queueResult = () => { clearTimeout(resultTimer); resultTimer = setTimeout(renderResult, p.style.name ? 260 : 120); queueKitThumbs(); };
+
+  // ---- style kits: the 17 print textures, each shown on this photo. One tap redraws the picture in that texture.
+  p.style = cleanStyle(p.style);
+  const KIT_PX = 176;
+  const kitTiles = new Map();          // style key ("" = the photo) -> { btn, pic }
+  let kitOpen = pref("kitsOpen", "0") === "1", kitTimer = 0, kitRun = 0, kitDrawn = "";
+  const kitTile = (key, label) => {
+    const pic = h("span", { class: "kit-pic" });
+    const btn = h("button", { class: "kit-tile", type: "button", onclick: () => pickStyle(key) }, pic, h("b", {}, label));
+    kitTiles.set(key, { btn, pic });
+    return btn;
+  };
+  const kitGrid = h("div", { class: "kit-grid" }, kitTile("", "No style"), STYLES.map((x) => kitTile(x.key, x.label)));
+  const kitNow = h("span", { class: "meta" }, "");
+  const kitArrow = h("span", { class: "kit-go" }, "");
+  const kitHead = h("button", { class: "kit-head", type: "button", onclick: () => {
+    kitOpen = !kitOpen;
+    setPref("kitsOpen", kitOpen ? "1" : "0");
+    syncKit();
+    queueKitThumbs(0);
+  } }, h("span", { class: "kit-mark" }, h("i"), h("i"), h("i"), h("i")),
+    h("span", { class: "kit-title" }, h("b", {}, "Style kits"), kitNow), kitArrow);
+  const styleChanged = () => { syncKit(); adjusted(); };
+  const inkChips = chipGroup([{ key: "", label: "its own ink" }, ...INKS.map((x) => ({ key: x.key,
+    label: h("span", { class: "kit-ink" }, h("i", { style: `background:${x.hex}` }), { ink: "black", cobalt: "blue", green: "green" }[x.key]) }))],
+    p.style.ink, (k) => { p.style.ink = k; styleChanged(); });
+  const kitTune = h("div", { class: "kit-tune" },
+    inkChips,
+    rangeField("style detail", Math.round(p.style.detail * 100), { min: 50, max: 200, step: 10,
+      fmt: (v) => (v === 100 ? "normal" : v < 100 ? `bigger marks · ${v}%` : `finer marks · ${v}%`),
+      oninput: (v) => { p.style.detail = Math.min(2, Math.max(0.5, v / 100)); adjusted(); } }),
+    chipGroup([{ key: "no", label: "dark on light" }, { key: "yes", label: "light on dark" }], p.style.invert ? "yes" : "no",
+      (k) => { p.style.invert = k === "yes"; styleChanged(); }),
+    h("p", { class: "meta hint" }, "fine lines haven't been test printed yet: bigger marks and a bigger print are the safe side."));
+  const kitBox = h("div", { class: "kit-box" }, kitHead, kitGrid, kitTune);
+  function syncKit() {
+    const on = p.style.name;
+    kitBox.classList.toggle("open", kitOpen);
+    kitGrid.hidden = !kitOpen;
+    kitTune.hidden = !on;
+    kitArrow.textContent = kitOpen ? "▴" : "▾";
+    kitNow.textContent = on ? `on: ${styleLabel(on)}` : "turn the photo into one of 17 print textures";
+    kitTiles.forEach(({ btn }, key) => { btn.classList.toggle("on", key === on); btn.setAttribute("aria-pressed", String(key === on)); });
+  }
+  function pickStyle(key) {
+    if (p.style.name === key) return;
+    p.style.name = key;
+    styleChanged();
+  }
+  /** Draw the tiles one at a time, so the screen stays usable; only when open, and only if the picture changed. */
+  function queueKitThumbs(wait = 700) {
+    clearTimeout(kitTimer);
+    kitTimer = setTimeout(async () => {
+      if (!kitOpen || !cropper || !kitGrid.isConnected || bookmarkFront(p)) return;
+      const crop = cropper.getCrop();
+      const key = JSON.stringify([crop, p.rotate_deg, p.flip_h, p.shape]);
+      if (key === kitDrawn) return;
+      const run = ++kitRun;
+      const id = cropSample(cropper.oriented(), crop, 360);
+      const m = styleMask(buildMask(id, crop));
+      shape.flatten(id);
+      const thumb = thumbMaker(id, m);
+      kitTiles.get("").pic.replaceChildren(canvasOf(m ? checkered(m, id.width, id.height, id) : id));
+      for (const x of STYLES) {
+        await nextFrame();
+        if (run !== kitRun || !kitGrid.isConnected) return;
+        kitTiles.get(x.key).pic.replaceChildren(thumb({ name: x.key }, KIT_PX));
+      }
+      kitDrawn = key;
+    }, wait);
+  }
+  syncKit();
+  disposers.push(() => { kitRun++; clearTimeout(kitTimer); });
 
   // mount after it's in the DOM so it can measure its width
   let ready = false; // don't treat the initial layout as a user edit
@@ -1385,6 +1462,7 @@ function renderPrep(screen, action) {
   function syncBm() {
     const isBm = p.preset === "bookmark", mode = bmOn();
     bmBox.hidden = !isBm;
+    kitBox.hidden = mode;      // a drawn front has no photo to restyle
     brSides.hidden = !isBm; brSay();
     bmBox.querySelector(".bm-fields").hidden = !bm.on;
     bmFrame.hidden = !mode;
@@ -1400,6 +1478,7 @@ function renderPrep(screen, action) {
       : pane("view", h("div", { class: "view-bar" }, viewChips, bigButton()),
           frame(null, cropHost, resultHost), bmFrame, lassoBar),
     pane("ctrl",
+      kitBox,
       keySliders,
       suggestRow,
       paintNote,
@@ -1966,6 +2045,7 @@ function menuGo(page) {
 // small line icons, fixed strings (never user data)
 const ICONS = {
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  kits: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16M4 9l5-5M4 12l8-8M14 15h4M14 18h4M14 7l2 2 2-2M7 15v2M9 17v1"/></svg>',
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg>',
   folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.5h6.5l2 2.5H21v10H3z"/></svg>',
   camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.5l1.5-2.5h6L16.5 8H20v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
@@ -2002,6 +2082,7 @@ function menuMain(screen) {
   const projects = menuItem(icon("folder"), "Projects", "saved prints and folders", () => menuGo("projects"), "lead");
   const list = h("div", { class: "menu-list" },
     menuItem(icon("plus"), "New project", "start from a photo", newProject, "lead first"),
+    menuItem(icon("kits"), "Style kits", "a photo in one of 17 print textures", () => { setPref("kitsOpen", "1"); newProject(); }, "lead kits"),
     cont,
     projects,
     h("div", { class: "menu-tiles" },
@@ -2105,7 +2186,7 @@ function menuHelp(screen) {
   const para = (title, text) => [h("p", { class: "note" }, h("b", {}, title + "  "), text)];
   screen.append(pane("ctrl",
     head("the four steps"),
-    para("01 Prep", "crop the photo, choose its shape (rectangle, oval, cut-out, or lasso your own), set the print width, and shape the picture. decimate (how many colours) and saturation matter most."),
+    para("01 Prep", "crop the photo, choose its shape (rectangle, oval, cut-out, or lasso your own), set the print width, and shape the picture. decimate (how many colours) and saturation matter most. style kits, at the top, redraws the photo in one of 17 print textures."),
     para("02 Solve", "choose up to four filaments. \"fit colours to photo\" picks the colours that make the printed stack look most like your photo. layers per filament set the thickness; print, angle, height and photo views show the result."),
     para("03 Back", "line art printed on the plate side, in a second filament: pick one of 40 designs (or topo lines), reseed it, set the line weight, and choose the info block, colour and thickness. it reads when the print is turned over."),
     para("04 Export", "check cost and size, pick the mesh detail, and save a Bambu .3mf (or STL) for the A1. open it in Bambu Studio."),
@@ -2169,6 +2250,13 @@ function buildMask(sample, crop) {
   return m;
 }
 
+/** The outline a style should treat as a cut-out: a real cut (transparency, knocked-out background, lasso),
+ *  not just rounded corners or an oval, which would get a line drawn round the whole print. */
+function styleMask(m) {
+  const sh = app.project.prep.shape;
+  return m && (sh.mode === "alpha" || sh.mode === "knockout" || sh.cuts?.length) ? m : null;
+}
+
 function shapeVerdict(mode, m) {
   if (!m) return "prints the whole crop";
   const cover = shape.coverage(m);
@@ -2197,12 +2285,18 @@ async function commitPrep(to = "solve") {
     shape.flatten(data);
     // same order as the desktop: the outline is cut from the plain crop,
     // then the painting adjustments run on the flattened image
-    const done = drawn ? data : imaging.finish(data, p.adjustments);   // a drawn front keeps its exact colours
+    let done = drawn ? data : imaging.finish(data, p.adjustments);   // a drawn front keeps its exact colours
+    p.style = cleanStyle(p.style);
+    if (!drawn && p.style.name) done = applyStyle(done, p.style, styleMask(mask));   // the style kit goes on last
     const prepped = new ImageData(done.data, w, hh);
     ctx.putImageData(prepped, 0, 0);
     app.prepped = { canvas: out, data: prepped, mask, w, h: hh };
     app.proxy = makeProxy(out, mask);
     app.solved = null;
+    // a new style is a new set of colours: fit them again, unless they were picked by hand
+    const look = drawn || !p.style.name ? "" : `${p.style.name}/${p.style.ink}/${p.style.invert ? 1 : 0}`;
+    if (look !== p.style.fitted && app.project.solve.colours_auto) fitColours();
+    p.style.fitted = look;
     p.output_px = [w, hh];
     setStatus("prep", COMPLETE);
     const id = app.project.id;

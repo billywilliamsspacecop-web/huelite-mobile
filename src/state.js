@@ -123,6 +123,21 @@ export function switchPreset(project, key, was = project.prep.preset) {
   return pre;
 }
 
+/** The style kit's 17 textures, in the kit's order (engine/print-styles.js draws them). */
+export const STYLE_NAMES = ["cel", "contour", "engraving", "ascii", "dither", "grain", "knit", "wireframe", "lineart",
+  "chalk", "linocut", "watercolor", "mosaic", "lowpoly", "hatching", "pointillism", "cutpaper"];
+/** Prep's style: name "" = the plain photo; ink "" = the style's own; fitted = the style the slot colours were last fitted to. */
+export function cleanStyle(raw) {
+  const o = raw && typeof raw === "object" ? raw : {};
+  return {
+    name: STYLE_NAMES.includes(o.name) ? o.name : "",
+    ink: ["ink", "cobalt", "green"].includes(o.ink) ? o.ink : "",
+    detail: Number.isFinite(+o.detail) && +o.detail > 0 ? Math.min(2, Math.max(0.5, +o.detail)) : 1,
+    invert: o.invert === true,
+    fitted: typeof o.fitted === "string" ? o.fitted.slice(0, 40) : "",
+  };
+}
+
 export const BOOKMARK_DEFAULTS = {
   on: false,            // false = the bookmark is cut from a photo as usual
   design: "",           // line-art design id ("" = no design)
@@ -267,6 +282,7 @@ export function sanitizeProject(raw) {
   out.prep = {
     ...p,
     bookmark: cleanBookmark(p.bookmark),
+    style: cleanStyle(p.style),         // the style kit (engine/styles.js), 2027-01-01
     braille: cleanBraille(p.braille),   // braille on the front border (engine/braille.js), 2026-12-28
     crop,
     rotate_deg: pick(+p.rotate_deg, [0, 90, 180, 270], 0),

@@ -1095,3 +1095,30 @@ html[data-stage="solve"][data-vs="off"]:not([data-side="1"]) .pane.view > :not(.
 .bm-preview { display: flex; justify-content: center; align-items: center; height: 100%; min-height: 0; }
 .bm-preview canvas { height: 100%; max-height: 100%; width: auto; max-width: 100%; image-rendering: pixelated; border: 1px solid var(--line); }
 .bm-box .val { width: 100%; }
+
+/* ---- style kits (Prep): a large card that opens onto a tile per texture ---- */
+.kit-box { border: 1.5px solid var(--accent); border-radius: 12px; overflow: hidden; margin: 2px 0 16px; background: var(--well); }
+.kit-head { width: 100%; min-height: 84px; padding: 12px 16px; display: flex; align-items: center; gap: 14px; text-align: left;
+  color: #fff; background: linear-gradient(110deg, #2f7a4c, #24508f); }
+.kit-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.kit-title b { font: 800 20px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+.kit-title .meta { margin: 0; color: #fff; opacity: .9; }
+.kit-go { font-size: 20px; }
+.kit-mark { flex: none; width: 46px; height: 46px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.kit-mark i { border-radius: 3px; background: #eeebe3; }
+.kit-mark i:nth-child(1) { background: repeating-linear-gradient(20deg, #151514 0 2px, #eeebe3 2px 5px); }
+.kit-mark i:nth-child(2) { background: radial-gradient(#1a3fb0 38%, #eeebe3 42%) 0 0 / 7px 7px; }
+.kit-mark i:nth-child(3) { background: conic-gradient(#2e7a30 25%, #93c795 0 50%, #eeebe3 0 75%, #93c795 0); }
+.kit-mark i:nth-child(4) { background: repeating-linear-gradient(45deg, #1a3fb0 0 3px, #eeebe3 3px 6px); }
+.kit-tune { padding: 12px 12px 4px; }
+.kit-ink { display: inline-flex; align-items: center; gap: 6px; }
+.kit-ink i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid #eeebe3; }
+.kit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; padding: 12px; }
+.kit-tile { min-width: 0; padding: 4px 4px 8px; display: flex; flex-direction: column; gap: 6px; align-items: center;
+  border: 2px solid var(--btn-line); border-radius: 10px; background: var(--btn); color: var(--text); }
+.kit-tile b { font: 700 11px var(--mono); }
+.kit-tile.on { border-color: var(--accent); background: var(--fill); color: #fff; }
+.kit-pic { width: 100%; aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: var(--well); }
+.kit-pic canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
+.menu-item.kits { background: linear-gradient(110deg, #2f7a4c, #24508f); }
+.menu-item.kits .meta, .menu-item.kits .mi-go, .menu-item.kits .ico { color: #eeebe3; }
